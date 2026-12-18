@@ -40,10 +40,20 @@ struct Time {
     constexpr bool operator>(const Time& other) const { return ns > other.ns; }
     constexpr bool operator>=(const Time& other) const { return ns >= other.ns; }
 
-    constexpr Time operator+(const Time& other) const { return Time(ns + other.ns); }
-    constexpr Time operator-(const Time& other) const { return Time(ns - other.ns); }
-    constexpr Time& operator+=(const Time& other) { ns += other.ns; return *this; }
-    constexpr Time& operator-=(const Time& other) { ns -= other.ns; return *this; }
+    // Saturate intermediate edit arithmetic rather than invoke signed overflow.
+    // Model validation rejects saturated timeline endpoints before committing.
+    constexpr Time operator+(const Time& other) const {
+        if (other.ns > 0 && ns > INT64_MAX - other.ns) return Time(INT64_MAX);
+        if (other.ns < 0 && ns < INT64_MIN - other.ns) return Time(INT64_MIN);
+        return Time(ns + other.ns);
+    }
+    constexpr Time operator-(const Time& other) const {
+        if (other.ns > 0 && ns < INT64_MIN + other.ns) return Time(INT64_MIN);
+        if (other.ns < 0 && ns > INT64_MAX + other.ns) return Time(INT64_MAX);
+        return Time(ns - other.ns);
+    }
+    constexpr Time& operator+=(const Time& other) { *this = *this + other; return *this; }
+    constexpr Time& operator-=(const Time& other) { *this = *this - other; return *this; }
 
     constexpr Time operator*(std::int64_t scalar) const { return Time(ns * scalar); }
 

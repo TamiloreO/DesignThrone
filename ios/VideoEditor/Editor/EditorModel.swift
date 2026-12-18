@@ -2,218 +2,347 @@ import AVFoundation
 import PhotosUI
 import SwiftUI
 
-/// Owns the engine, the media, and everything the editor view renders.
-///
-/// All state changes go engine first, then the published arrays are refreshed
-/// from the engine. That keeps Swift from drifting out of sync with the timeline
-/// rules (no overlaps, no inverted clips, ripple behaviour).
 @MainActor
 final class EditorModel: ObservableObject {
     @Published private(set) var clips: [TimelineClip] = []
     @Published private(set) var assets: [UInt64: MediaAsset] = [:]
+    @Published private(set) var library = ProjectLibrary()
+    @Published private(set) var settings = ProjectSettings()
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
-    @Published private(set) var isBusy = false
+    @Published private(set) var ready = false
+    @Published private(set) var busy: String?
+    @Published private(set) var previewPending = false
+    @Published private(set) var isPlaying = false
+    @Published private(set) var exportProgress: Double?
+    @Published private(set) var playhead = 0.0
     @Published var selectedClip: UInt64?
-    @Published var playhead: Double = 0
     @Published var errorMessage: String?
+    @Published var output: ExportItem?
 
     let player = AVPlayer()
-
-    private let engine = Engine()
-    private var nextMediaID: UInt64 = 1
+    private var engine = Engine()
+    private let store = ProjectStore()
     private var rebuildTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
-    private var didRestore = false
+    private var exportTask: Task<Void, Never>?
+    private var clock: Any?
+    private var indexReady = false
+    private var dirty = false
 
     var duration: Double { engine.duration }
-
-    var selectedClipValue: TimelineClip? {
-        guard let selectedClip else { return nil }
-        return clips.first { $0.id == selectedClip }
+    var fps: Int { settings.fps }
+    var frame: Double { 1 / Double(fps) }
+    var isBusy: Bool { busy != nil }
+    var selectedClipValue: TimelineClip? { clips.first { $0.id == selectedClip } }
+    var selectionIndex: Int? { clips.firstIndex { $0.id == selectedClip } }
+    var missingMedia: Bool { clips.contains { assets[$0.media] == nil } }
+    var splitCandidate: TimelineClip? {
+        clips.first { playhead - $0.start >= frame - 1e-8 && $0.end - playhead >= frame - 1e-8 }
     }
 
-    // MARK: - Persistence
+    // MARK: Library
 
-    /// Opens the working project from disk, once per launch.
-    ///
-    /// Footage is looked up by media id, so missing files leave those clips
-    /// without a video source instead of pointing at the wrong one.
     func restoreLastProject() async {
-        guard !didRestore else { return }
-        didRestore = true
-
-        let url = ProjectStore.currentProjectURL
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-
+        guard !isBusy, !ready else { return }
         do {
-            try engine.load(from: url)
-        } catch {
-            errorMessage = "Could not open the last project. \(engine.lastErrorDetail)"
-            return
-        }
-
-        clips = engine.clips
-        for id in Set(clips.map { $0.media }) {
-            guard let asset = await MediaStore.existingAsset(id: id) else { continue }
-            assets[asset.id] = asset
-        }
-
-        let highestMediaID = max(clips.map { $0.media }.max() ?? 0, assets.keys.max() ?? 0)
-        nextMediaID = highestMediaID + 1
-        await refresh()
+            library = try store.library()
+            indexReady = true
+            await open(library.current)
+        } catch { report(error) }
     }
 
-    /// Writes the project to disk.
-    ///
-    /// The manifest goes to a temporary file first and then replaces the real
-    /// one, so a crash mid-write cannot leave a half written project behind.
-    func saveNow() {
-        let target = ProjectStore.currentProjectURL
-        let temporary = target.appendingPathExtension("tmp")
-
+    func open(_ entry: ProjectEntry) async {
+        guard indexReady, !isBusy, saveNow() else { return }
+        pause()
+        busy = "Opening project"
+        defer { busy = nil }
         do {
-            try ProjectStore.ensureDirectory()
-            try engine.save(to: temporary)
-            if FileManager.default.fileExists(atPath: target.path) {
-                _ = try FileManager.default.replaceItemAt(target, withItemAt: temporary)
-            } else {
-                try FileManager.default.moveItem(at: temporary, to: target)
+            // Construct a separate engine first. A failed open must never
+            // replace a good timeline or autosave over the unreadable file.
+            let next = try store.open(entry)
+            let files = try await MediaStore.restore(Set(next.clips.map(\.media)))
+            var updated = library
+            updated.activate(entry)
+            try store.update(updated)
+            engine = next
+            assets = files
+            library = updated
+            selectedClip = nil
+            playhead = 0
+            ready = true
+            refresh(edited: false)
+        } catch { report(error) }
+    }
+
+    func create(name: String, duplicate: Bool = false) async {
+        guard indexReady, !isBusy, saveNow(), !duplicate || ready else { return }
+        let entry = ProjectEntry(name: name)
+        do {
+            try store.save(duplicate ? engine : Engine(), as: entry)
+            await open(entry)
+        } catch { report(error) }
+    }
+
+    func rename(_ name: String) {
+        guard ready, !isBusy else { return }
+        var updated = library
+        updated.activate(ProjectEntry(id: library.active, name: name))
+        do { try store.update(updated); library = updated } catch { report(error) }
+    }
+
+    func delete(_ entry: ProjectEntry) {
+        guard indexReady, !isBusy, entry.id != library.active else { return }
+        var updated = library
+        updated.projects.removeAll { $0.id == entry.id }
+        do {
+            try store.update(updated)
+            library = updated
+            // Copies can share sources. Delete the manifest only.
+            if FileManager.default.fileExists(atPath: store.url(entry).path) {
+                try FileManager.default.removeItem(at: store.url(entry))
             }
+        } catch { report(error) }
+    }
+
+    @discardableResult
+    func saveNow() -> Bool {
+        saveTask?.cancel()
+        guard ready, dirty else { return true }
+        do {
+            try store.save(engine, as: library.current)
+            dirty = false
+            return true
         } catch {
-            errorMessage = "Could not save the project. \(engine.lastErrorDetail)"
-            try? FileManager.default.removeItem(at: temporary)
+            errorMessage = "Could not save this edit. \(error.localizedDescription)"
+            return false
         }
     }
 
-    // MARK: - Import
+    // MARK: Import
 
     func importItems(_ items: [PhotosPickerItem]) async {
-        guard !items.isEmpty else { return }
-        isBusy = true
-        defer { isBusy = false }
-
-        for item in items {
-            do {
-                guard let movie = try await item.loadTransferable(type: PickedMovie.self) else {
-                    continue
-                }
-                let mediaID = nextMediaID
-                nextMediaID += 1
-                let asset = try await MediaStore.importMovie(at: movie.url, id: mediaID)
-                assets[asset.id] = asset
-                try engine.append(media: asset.id, sourceIn: 0, sourceOut: asset.duration)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
+        await importBatch(items) { item in
+            guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { throw MediaFailure.unavailable }
+            defer { try? FileManager.default.removeItem(at: movie.url) }
+            return try await MediaStore.importMovie(at: movie.url)
         }
-        await refresh()
     }
 
-    // MARK: - Edits
+    func importFiles(_ files: [URL]) async {
+        await importBatch(files) { try await MediaStore.importMovie(at: $0) }
+    }
+
+    private func importBatch<T>(_ items: [T], load: (T) async throws -> MediaAsset) async {
+        guard ready, !isBusy, !items.isEmpty else { return }
+        pause()
+        defer { busy = nil }
+        var failures: [String] = []
+        var first: UInt64?
+        for (offset, item) in items.enumerated() {
+            busy = "Importing \(offset + 1) of \(items.count)"
+            do {
+                let asset = try await load(item)
+                let id = try engine.append(media: asset.id, sourceIn: 0, sourceOut: asset.duration)
+                assets[asset.id] = asset
+                if first == nil { first = id }
+                dirty = true
+            } catch { failures.append(error.localizedDescription) }
+        }
+        if let first { selectedClip = first; refresh(focus: first) }
+        if let reason = failures.first { errorMessage = "Could not import \(failures.count) of \(items.count). \(reason)" }
+    }
+
+    func relink(_ id: UInt64, url: URL) async {
+        guard ready, !isBusy, assets[id] == nil else { return }
+        busy = "Restoring footage"
+        defer { busy = nil }
+        do {
+            let minimum = clips.filter { $0.media == id }.map(\.sourceOut).max() ?? 0
+            assets[id] = try await MediaStore.importMovie(at: url, replacing: id, minimum: minimum)
+            refresh(edited: false)
+        } catch { report(error) }
+    }
+
+    // MARK: Timeline
+
+    func select(_ id: UInt64) {
+        guard let clip = clips.first(where: { $0.id == id }) else { return }
+        selectedClip = id
+        seek(to: clip.start)
+    }
 
     func trimStart(by delta: Double) {
-        guard let selectedClip else { return }
-        apply { try engine.trimStart(clip: selectedClip, by: delta) }
+        guard let clip = selectedClipValue, delta.isFinite else { return }
+        let value = clip.startDelta(delta, fps: fps)
+        guard abs(value) > 1e-8 else { return }
+        apply(focus: clip.id) { try engine.trimStart(clip: clip.id, by: value) }
     }
 
     func trimEnd(by delta: Double) {
-        guard let selectedClip else { return }
-        apply { try engine.trimEnd(clip: selectedClip, by: delta) }
+        guard let clip = selectedClipValue, let asset = assets[clip.media], delta.isFinite else { return }
+        let value = clip.endDelta(delta, sourceDuration: asset.duration, fps: fps)
+        guard abs(value) > 1e-8 else { return }
+        apply { try engine.trimEnd(clip: clip.id, by: value) }
+        if let end = selectedClipValue?.end { seek(to: max(clip.start, end - frame)) }
     }
 
     func splitAtPlayhead() {
-        guard let clip = clips.first(where: { playhead > $0.start && playhead < $0.end }) else {
-            return
-        }
-        apply { _ = try engine.split(clip: clip.id, at: playhead) }
+        guard let clip = splitCandidate else { return }
+        apply { selectedClip = try engine.split(clip: clip.id, at: playhead) }
     }
 
     func removeSelected() {
+        guard let clip = selectedClipValue else { return }
+        apply { try engine.remove(clip: clip.id); selectedClip = nil; playhead = clip.start }
+    }
+
+    func duplicateSelected() {
         guard let selectedClip else { return }
-        apply { try engine.remove(clip: selectedClip) }
+        apply { self.selectedClip = try engine.duplicate(clip: selectedClip) }
+        if let id = self.selectedClip { select(id) }
     }
 
-    func undo() { apply { try engine.undo() } }
-    func redo() { apply { try engine.redo() } }
-
-    func ensureSelection() {
-        if selectedClip == nil {
-            selectedClip = clips.first?.id
-        }
+    func reorder(_ direction: Int) {
+        guard let selectedClip else { return }
+        apply(focus: selectedClip) { try engine.reorder(clip: selectedClip, direction: direction) }
     }
 
-    // MARK: - Export
-
-    func exportProject() async -> URL? {
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            guard let result = try await CompositionBuilder.build(clips: clips, assets: assets) else {
-                return nil
-            }
-            return try await ExportService.export(result, named: "Export")
-        } catch {
-            errorMessage = error.localizedDescription
-            return nil
-        }
+    func configure(_ clip: TimelineClip, style: ClipStyle, speed: Double) {
+        guard clip.style != style || clip.speed != speed else { return }
+        apply(focus: clip.id) { try engine.configure(clip: clip.id, speed: speed, style: style) }
     }
 
-    // MARK: - Internals
-
-    private func apply(_ edit: () throws -> Void) {
-        do {
-            try edit()
-            Task { await refresh() }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+    func configure(_ newValue: ProjectSettings) {
+        guard settings != newValue else { return }
+        apply { try engine.configure(newValue) }
     }
 
-    private func refresh() async {
+    func undo() { if canUndo { apply { try engine.undo() } } }
+    func redo() { if canRedo { apply { try engine.redo() } } }
+
+    private func apply(focus: UInt64? = nil, _ edit: () throws -> Void) {
+        guard ready, !isBusy else { return }
+        do { try edit(); refresh(focus: focus) } catch { report(error) }
+    }
+
+    private func refresh(edited: Bool = true, focus: UInt64? = nil) {
+        pause()
         clips = engine.clips
+        settings = engine.settings
         canUndo = engine.canUndo
         canRedo = engine.canRedo
-        if let selected = selectedClip, !clips.contains(where: { $0.id == selected }) {
-            selectedClip = clips.first?.id
-        } else {
-            ensureSelection()
+        if let focus, let clip = clips.first(where: { $0.id == focus }) { playhead = clip.start }
+        playhead = min(playhead, max(0, duration))
+        if selectedClipValue == nil { selectedClip = clips.first { $0.end > playhead }?.id ?? clips.last?.id }
+        if edited {
+            dirty = true
+            saveTask?.cancel()
+            saveTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                if !Task.isCancelled { self?.saveNow() }
+            }
         }
-        playhead = min(playhead, max(0, engine.duration))
-        schedulePreviewRebuild()
-        scheduleAutosave()
+        schedulePreview()
     }
 
-    /// Saves shortly after the last edit, so a burst of drags writes once.
-    private func scheduleAutosave() {
-        saveTask?.cancel()
-        saveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            guard !Task.isCancelled else { return }
-            self?.saveNow()
-        }
-    }
+    // MARK: Playback
 
-    private func schedulePreviewRebuild() {
-        rebuildTask?.cancel()
-
-        let currentClips = clips
-        let currentAssets = assets
-        rebuildTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await CompositionBuilder.build(clips: currentClips, assets: currentAssets)
-                guard !Task.isCancelled else { return }
-                if let result {
-                    let item = AVPlayerItem(asset: result.composition)
-                    item.videoComposition = result.videoComposition
-                    self.player.replaceCurrentItem(with: item)
-                } else {
-                    self.player.replaceCurrentItem(with: nil)
-                }
-            } catch {
-                self.errorMessage = error.localizedDescription
+    func startClock() {
+        guard clock == nil else { return }
+        clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+            Task { @MainActor in
+                guard let self, self.isPlaying, time.seconds.isFinite else { return }
+                self.playhead = min(self.duration, max(0, time.seconds))
             }
         }
     }
+
+    func stopClock() {
+        pause()
+        if let clock { player.removeTimeObserver(clock); self.clock = nil }
+    }
+
+    func pause() { player.pause(); isPlaying = false }
+
+    func seek(to seconds: Double) {
+        guard seconds.isFinite else { return }
+        pause()
+        playhead = min(duration, max(0, seconds))
+        let target = CMTime(seconds: playhead, preferredTimescale: 60000)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func togglePlayback() {
+        if isPlaying { pause(); return }
+        guard !isBusy, !previewPending, player.currentItem != nil else { return }
+        if playhead >= duration - 0.001 { seek(to: 0) }
+        isPlaying = true
+        player.play()
+    }
+
+    func playbackEnded(_ notification: Notification) {
+        guard let item = notification.object as? AVPlayerItem, item === player.currentItem else { return }
+        pause()
+        playhead = duration
+    }
+
+    private func composition() async throws -> CompositionResult? {
+        try await CompositionBuilder.build(clips: clips, assets: assets, settings: settings,
+                                           musicURL: settings.music.map(MediaStore.musicURL))
+    }
+
+    private func schedulePreview() {
+        rebuildTask?.cancel()
+        player.replaceCurrentItem(with: nil)
+        previewPending = !clips.isEmpty && !missingMedia
+        guard previewPending else { return }
+        rebuildTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if !Task.isCancelled { self.previewPending = false } }
+            do {
+                try await Task.sleep(for: .milliseconds(70))
+                guard let result = try await self.composition(), !Task.isCancelled else { return }
+                let item = AVPlayerItem(asset: result.composition)
+                item.videoComposition = result.videoComposition
+                item.audioMix = result.audioMix
+                self.player.replaceCurrentItem(with: item)
+                self.seek(to: self.playhead)
+            } catch { if !Task.isCancelled { self.report(error) } }
+        }
+    }
+
+    // MARK: Export
+
+    func exportProject() {
+        guard ready, !isBusy, !clips.isEmpty, !missingMedia, saveNow() else { return }
+        pause()
+        busy = "Exporting MP4"
+        exportProgress = 0
+        exportTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.exportProgress = nil; self.busy = nil; self.exportTask = nil }
+            do {
+                guard let result = try await self.composition() else { throw MediaFailure.invalidVideo }
+                try Task.checkCancellation()
+                let url = try await ExportService.export(result, named: "DesignThrone") { value in
+                    if self.exportProgress != nil { self.exportProgress = min(1, max(0, value)) }
+                }
+                if Task.isCancelled { try? FileManager.default.removeItem(at: url); return }
+                self.output = ExportItem(url: url)
+            } catch { if !Task.isCancelled { self.report(error) } }
+        }
+    }
+
+    func cancelExport() { exportTask?.cancel() }
+    func report(_ error: Error) {
+        if !(error is CancellationError) && (error as? CocoaError)?.code != .userCancelled {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct ExportItem: Identifiable {
+    let url: URL
+    var id: URL { url }
 }

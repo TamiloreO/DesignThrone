@@ -51,6 +51,7 @@ struct Clip {
     std::int32_t speedDenominator = 1;
     bool enabled = true;
     std::string name;
+    std::string settings;  // Opaque UTF-8 payload owned by the front end.
 
     Time sourceDuration() const { return sourceOut - sourceIn; }
 
@@ -119,6 +120,7 @@ struct Project {
     std::vector<MediaItem> media;
     std::vector<Sequence> sequences;
     std::uint64_t nextId = 1;
+    std::string settings;  // Opaque project-wide render settings.
 
     std::uint64_t allocateId() { return nextId++; }
 };
@@ -138,6 +140,7 @@ enum class ValidationError {
     InvalidSequenceSettings,
     UnknownTrack,
     UnknownClip,
+    InvalidSettings,
 };
 
 const char* toString(ValidationError error);
@@ -148,6 +151,11 @@ struct ValidationResult {
     std::size_t clipIndex = 0;
     bool ok() const { return error == ValidationError::None; }
 };
+
+// Settings are bounded UTF-8 without embedded NUL; empty means defaults.
+inline constexpr std::size_t kMaxSettingsBytes = 1024 * 1024;
+bool validSettings(const std::string& settings);
+bool supportedSpeed(std::int32_t numerator, std::int32_t denominator);
 
 ValidationResult validate(const Sequence& sequence);
 ValidationResult validate(const Project& project);

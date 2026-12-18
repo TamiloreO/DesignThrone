@@ -89,6 +89,52 @@ Notes on fields:
 - `media` entries describe footage, not edits. Clips reference them by `media`.
 - Frame rates are fractions for the same reason as speed: 29.97 is `30000/1001`.
 
+### Optional opaque settings
+
+Both the root project object and each clip object may contain a `settings`
+UTF-8 string. Missing or empty strings mean the app's defaults. Writers omit
+empty settings, so old manifests remain version 1 without gaining empty fields.
+Older readers ignore these optional fields. New readers preserve them through
+load/save, copies, split, duplicate, and undo/redo.
+
+The iOS app supplies base64 strings: clip settings describe app-owned clip
+rendering choices; project settings describe project-wide rendering choices.
+The core does not decode, merge, or interpret the payload. It validates that
+each string is at most 1 MiB, is well-formed UTF-8, and has no embedded NUL.
+A present non-string field or invalid payload rejects the file.
+
+### Editing contracts
+
+`vxe_configure_clip` changes speed and settings in one undoable operation.
+The source range and clip start stay fixed; later clips on the same track ripple
+by the actual integer-nanosecond duration difference, retaining gaps. Supported
+UI speeds are `1/4`, `1/2`, `3/4`, `1`, `5/4`, `3/2`, `2`, `3`, and `4`;
+equivalent positive fractions are accepted. Existing version-1 files may still
+contain other positive speeds. Speed values must fit signed 32-bit integers
+before narrowing on load.
+
+`vxe_configure_project` replaces project settings in one undo step, without
+changing sequence dimensions or timing. Configuration requires a non-null
+string; an empty string clears settings. Settings getters return a borrowed
+pointer valid until the next project mutation, or null on invalid lookup.
+
+`vxe_duplicate` copies a clip immediately after its original, gives it a fresh
+id, and ripples subsequent clips by its duration. `vxe_reorder` accepts only
+`-1` (left) or `+1` (right) and swaps neighbors while retaining their intervening
+gap, the pair's outer bounds, and all other clips' timing. Moving past a track
+boundary fails. Each successful edit is one undo step; failed edits leave the
+project, id counter, output id, and undo/redo history untouched.
+
+Ripple head extension keeps the clip anchored even at timeline zero, clamping
+the source in point at source zero. Non-ripple head trims derive their new start
+from the actual rounded duration to preserve the old timeline out point.
+At fractional speeds one source nanosecond can span several timeline
+nanoseconds: split and insertion use the representable source boundary, keep
+halves adjacent, and ripple any duration quantization difference to preserve
+later gaps. Retained overwrite tails round their source cut up so they cannot
+extend past the original out point. Unrepresentable or saturated timeline
+endpoints are rejected rather than wrapping integer arithmetic.
+
 ## Where the iOS app keeps projects and footage
 
 The working project is `Application Support/Projects/current.vxproj`. The app
@@ -105,9 +151,10 @@ someone else's clip.
 ## Deliberately not in version 1
 
 Effects, keyframes, transitions, compound clips, adjustment layers, colour, and
-audio mixing. Each is a schema change, which means a version bump and a migration
-decision, and none of them exist in the engine yet. Adding them before the
-engine supports them would produce a format that lies about what it stores.
+audio mixing are not interpreted by the core. App-owned rendering preferences
+can be retained in opaque settings, but the manifest does not define these
+features as engine-native structures. Defining such structures or changing
+existing field meanings requires a schema and migration decision.
 
 Also missing: media bookmarks and security-scoped references, proxies, and
 thumbnails. The architecture calls for those in the project package; the current

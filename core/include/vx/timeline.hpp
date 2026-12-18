@@ -94,6 +94,18 @@ EditResult trimEnd(const Project& project, SequenceId sequence, TrackId track, C
 EditResult moveClip(const Project& project, SequenceId sequence, TrackId track, ClipId clip,
                     Time newStart);
 
+// Configure speed and opaque settings together; ripple later clips by the
+// actual duration change, preserving gaps. Only the UI speed choices are accepted.
+EditResult configureClip(const Project&, SequenceId, TrackId, ClipId,
+                         std::int32_t numerator, std::int32_t denominator,
+                         const std::string& settings);
+EditResult configureProject(const Project&, const std::string& settings);
+// Copy immediately after the original and ripple all later clips.
+EditResult duplicateClip(const Project&, SequenceId, TrackId, ClipId);
+// Swap neighbors, preserving their intervening gap and the pair's outer bounds.
+// A boundary move or a direction other than -1/+1 is an invalid range.
+EditResult reorderClip(const Project&, SequenceId, TrackId, ClipId, std::int32_t direction);
+
 // ---------------------------------------------------------------------------
 // Queries used by the renderer and the UI
 // ---------------------------------------------------------------------------

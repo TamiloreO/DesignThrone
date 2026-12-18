@@ -1,0 +1,22 @@
+DesignThrone 1.0 | Windows x64
+
+Requires Windows 10 or 11 x64 and Microsoft .NET Framework 4.8 or newer. Use a display with at least 1024 x 720 available logical pixels. This personal build is unsigned. Check the download source and checksum before running it. Do not disable Windows security protections.
+
+If using the portable ZIP, extract the entire folder before opening DesignThrone.exe. Keep vxcore.dll, the configuration file and the Tools folder beside the app. Setup installs to %LOCALAPPDATA%\Programs\DesignThrone and adds a Start menu shortcut. No separate FFmpeg download or login is required.
+
+YOUR FIRST EDIT
+1. Drop videos or photos into the window, or choose Import. Clips are added in order. Try MP4, MOV, MKV, WebM, PNG or JPEG. Each photo starts at five seconds. Shorten it by trimming, or change speed to change the length.
+2. Click the ruler to seek, then Split at the playhead. Select a clip to drag its edges, move it with Earlier or Later, duplicate it, or delete it. Undo reverses individual edits.
+3. Use the inspector to change speed, titles, framing, color, volume and fades. Click Apply changes to keep your edits. Project controls the canvas and frame rate.
+4. Music adds a single looping background track. Set its volume on Project. Captions accepts UTF-8 SRT or typed cues. Cues use project time, not clip time. Check timings after moving clips. Captions are burned into exports. To save a separate subtitle file, choose Save SRT.
+5. Save your project with Ctrl+S. A .dtproj stores edits and references to the originals, not copies. Keep your source files in place. Relink file replaces all cuts of a missing source with a matching file. Relinks are not undoable. Replace missing background audio using Music. The Windows project format is separate from the iOS and browser editions.
+6. Choose Export MP4 to make a shareable H.264 video with stereo AAC. Use a new name. Leave free space on the system and destination drives for temporary segments and the final file. For slower PCs, try 720p and the Fastest encoder. Esc cancels an active export.
+
+SHORTCUTS
+F1: editing guide. Space: play/pause. Left and Right: step. S: split. I and O: trim in/out. Ctrl+D: duplicate. Alt+Left or Right: reorder. Delete: remove. Ctrl+Z/Y: undo/redo. Ctrl+I: import. Ctrl+N/O/S: new/open/save. Ctrl+Shift+S: save as. Ctrl+E: export. Click the timeline to leave a text field before using shortcuts.
+
+RECOVERY AND LIMITS
+After an unexpected exit, reopen the application without a file to check for a recovery copy. Session files are under %LOCALAPPDATA%\DesignThrone\Sessions. They are not a substitute for saving. Use trusted local files. Preview uses reduced resolution and can pause briefly between clips. The editor uses a sequential timeline, not overlapping video layers. Media support depends on the supplied codecs. See Third-party.txt for component details.
+
+WORKSPACE THEMES
+Choose the theme button next to Help. Ctrl+1 selects Mission Control, Ctrl+2 Rams / Braun and Ctrl+3 Dark Deco. The choice is saved locally. This does not change the video colors.

@@ -9,6 +9,7 @@ struct TimelineClip: Identifiable, Equatable {
     var sourceIn: Double
     var sourceOut: Double
     var speed: Double
+    var style = ClipStyle()
 
     var end: Double { start + duration }
 }
@@ -57,9 +58,46 @@ final class Engine {
                 duration: clip.duration,
                 sourceIn: clip.source_in,
                 sourceOut: clip.source_out,
-                speed: clip.speed
+                speed: clip.speed,
+                style: (try? clipStyle(clip.id)) ?? ClipStyle()
             )
         }
+    }
+
+    private func clipStyle(_ id: UInt64) throws -> ClipStyle {
+        guard let raw = vxe_clip_settings(handle, id) else { throw SettingsError.unreadable }
+        return try ClipStyle.decode(String(cString: raw))
+    }
+
+    var settings: ProjectSettings {
+        (try? readSettings()) ?? ProjectSettings()
+    }
+
+    private func readSettings() throws -> ProjectSettings {
+        guard let raw = vxe_project_settings(handle) else { throw SettingsError.unreadable }
+        let result = try ProjectSettings.decode(String(cString: raw))
+        guard result.isSupported else { throw SettingsError.unreadable }
+        return result
+    }
+
+    func configure(_ settings: ProjectSettings) throws {
+        guard settings.isSupported else { throw SettingsError.unreadable }
+        try check(vxe_configure_project(handle, settings.encoded()))
+    }
+
+    func configure(clip: UInt64, speed: Double, style: ClipStyle) throws {
+        guard ClipStyle.speeds.contains(speed) else { throw EngineError.status(VXE_INVALID_RANGE) }
+        try check(vxe_configure_clip(handle, clip, Int32(speed * 4), 4, style.encoded()))
+    }
+
+    func duplicate(clip: UInt64) throws -> UInt64 {
+        var copy: UInt64 = 0
+        try check(vxe_duplicate(handle, clip, &copy))
+        return copy
+    }
+
+    func reorder(clip: UInt64, direction: Int) throws {
+        try check(vxe_reorder(handle, clip, Int32(direction)))
     }
 
     var duration: Double { vxe_duration(handle) }
@@ -119,6 +157,8 @@ final class Engine {
     /// the user never saw.
     func load(from url: URL) throws {
         try check(vxe_load(handle, url.path))
+        _ = try readSettings()
+        for clip in clips { _ = try clipStyle(clip.id) }
     }
 
     /// The engine's explanation for the most recent save or load failure.

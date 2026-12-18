@@ -1,11 +1,8 @@
 import AVFoundation
-import CoreGraphics
 import CoreTransferable
 import Foundation
-import PhotosUI
 import UniformTypeIdentifiers
 
-/// Footage that has been copied into the app's own storage.
 struct MediaAsset: Identifiable {
     let id: UInt64
     let url: URL
@@ -13,15 +10,12 @@ struct MediaAsset: Identifiable {
     let naturalSize: CGSize
     let preferredTransform: CGAffineTransform
 
-    /// Size after rotation, which is the size the viewer actually sees.
     var displaySize: CGSize {
         let rect = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
         return CGSize(width: abs(rect.width), height: abs(rect.height))
     }
 }
 
-/// The value PhotosPicker hands back: a file that exists only for the duration
-/// of the import.
 struct PickedMovie: Transferable {
     let url: URL
 
@@ -31,74 +25,103 @@ struct PickedMovie: Transferable {
         } importing: { received in
             let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
             let destination = FileManager.default.temporaryDirectory
-                .appendingPathComponent(UUID().uuidString)
-                .appendingPathExtension(ext)
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.removeItem(at: destination)
-            }
+                .appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
             try FileManager.default.copyItem(at: received.file, to: destination)
             return PickedMovie(url: destination)
         }
     }
 }
 
-/// Imports footage into the app's storage.
-///
-/// The picker hands over a temporary file, and the original in the photo library
-/// may be an iCloud placeholder or may be deleted later. A project has to keep
-/// working either way, so imports are copied rather than referenced.
+enum MediaFailure: LocalizedError {
+    case invalidVideo, invalidAudio, tooShort, unavailable
+    var errorDescription: String? {
+        switch self {
+        case .invalidVideo: return "This file has no playable video. Try an unprotected MOV or MP4."
+        case .invalidAudio: return "Choose an unprotected audio file with a playable track."
+        case .tooShort: return "The replacement must cover the original clip's entire source range."
+        case .unavailable: return "Photos could not provide this movie. Check that it is downloaded and try again."
+        }
+    }
+}
+
+/// Only copies kept under Application Support belong to us. Never move or
+/// delete a security-scoped source, even if it is a local Files URL.
 enum MediaStore {
     static var storageDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("Media", isDirectory: true)
     }
 
-    static func importMovie(at url: URL, id: UInt64) async throws -> MediaAsset {
-        try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
-
-        let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
-        let destination = storageDirectory
-            .appendingPathComponent(String(id))
-            .appendingPathExtension(ext)
-        try FileManager.default.copyItem(at: url, to: destination)
-        try? FileManager.default.removeItem(at: url)
-
-        return try await describe(url: destination, id: id)
+    static func musicURL(_ sound: Soundtrack) -> URL {
+        storageDirectory.appendingPathComponent(sound.file)
     }
 
-    /// Finds stored footage by the media id a project recorded.
-    ///
-    /// Files are named after the id, so a reopened project finds its footage
-    /// without a separate index. Footage the user deleted shows up as missing
-    /// instead of as the wrong clip.
-    static func existingAsset(id: UInt64) async -> MediaAsset? {
-        let directory = storageDirectory
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
-            return nil
+    static func importSoundtrack(at source: URL) async throws -> Soundtrack {
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        let asset = AVURLAsset(url: source)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first,
+              try await asset.load(.isPlayable),
+              try await track.load(.timeRange).duration.seconds > 0 else { throw MediaFailure.invalidAudio }
+        let destination = storageDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
+        try copy(source, to: destination)
+        return Soundtrack(file: destination.lastPathComponent, name: source.lastPathComponent)
+    }
+
+    static func importMovie(at source: URL, replacing missing: UInt64? = nil, minimum: Double = 0) async throws -> MediaAsset {
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        // Random IDs fit signed JSON integers. Check every stored file, not just
+        // the open project's timeline (a deleted clip can still be referenced).
+        let files = try fileIndex()
+        var id = missing ?? UInt64.random(in: 1...0xFFFF_FFFF_FFFF)
+        if missing != nil && files[id] != nil { throw CocoaError(.fileWriteFileExists) }
+        while files[id] != nil { id = UInt64.random(in: 1...0xFFFF_FFFF_FFFF) }
+        let ext = source.pathExtension.isEmpty ? "mov" : source.pathExtension
+        let destination = storageDirectory.appendingPathComponent(String(id)).appendingPathExtension(ext)
+        try copy(source, to: destination)
+        do {
+            let asset = try await describe(url: destination, id: id)
+            guard asset.duration + 0.000001 >= minimum else { throw MediaFailure.tooShort }
+            return asset
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
         }
-        let prefix = "\(id)."
-        guard let name = names.first(where: { $0.hasPrefix(prefix) }) else { return nil }
-        return try? await describe(url: directory.appendingPathComponent(name), id: id)
+    }
+
+    private static func copy(_ source: URL, to destination: URL) throws {
+        try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: source, to: destination)
+    }
+
+    private static func fileIndex() throws -> [UInt64: URL] {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: storageDirectory.path) else { return [:] }
+        var index: [UInt64: URL] = [:]
+        for file in try fm.contentsOfDirectory(at: storageDirectory, includingPropertiesForKeys: nil) {
+            if let id = UInt64(file.deletingPathExtension().lastPathComponent) { index[id] = file }
+        }
+        return index
+    }
+
+    static func restore(_ ids: Set<UInt64>) async throws -> [UInt64: MediaAsset] {
+        let files = try fileIndex()
+        var result: [UInt64: MediaAsset] = [:]
+        for id in ids {
+            if let file = files[id] { result[id] = try? await describe(url: file, id: id) }
+        }
+        return result
     }
 
     private static func describe(url: URL, id: UInt64) async throws -> MediaAsset {
         let asset = AVURLAsset(url: url)
-        let duration = try await asset.load(.duration)
-        let seconds = duration.seconds
-
-        var naturalSize = CGSize(width: 1920, height: 1080)
-        var transform = CGAffineTransform.identity
-        if let track = try await asset.loadTracks(withMediaType: .video).first {
-            naturalSize = try await track.load(.naturalSize)
-            transform = try await track.load(.preferredTransform)
-        }
-
-        return MediaAsset(
-            id: id,
-            url: url,
-            duration: seconds.isFinite && seconds > 0 ? seconds : 0,
-            naturalSize: naturalSize,
-            preferredTransform: transform
-        )
+        guard let track = try await asset.loadTracks(withMediaType: .video).first,
+              try await asset.load(.isPlayable) else { throw MediaFailure.invalidVideo }
+        let seconds = try await track.load(.timeRange).duration.seconds
+        let size = try await track.load(.naturalSize)
+        guard seconds.isFinite, seconds > 0, size.width > 0, size.height > 0 else { throw MediaFailure.invalidVideo }
+        return MediaAsset(id: id, url: url, duration: seconds, naturalSize: size,
+                          preferredTransform: try await track.load(.preferredTransform))
     }
 }

@@ -1,6 +1,8 @@
 #include "vx/c_api.h"
 
 #include <string>
+#include <cmath>
+#include <exception>
 #include <utility>
 
 #include "vx/model.hpp"
@@ -45,6 +47,20 @@ Project makeEmptyProject() {
     return project;
 }
 
+bool validSeconds(double value) {
+    // Leave a rounding margin below the int64 limit before converting double.
+    return std::isfinite(value) && value > -9223372036.0 && value < 9223372036.0;
+}
+
+bool readSettings(const char* text, std::string& out) {
+    if (text == nullptr) return false;
+    std::size_t length = 0;
+    while (length <= kMaxSettingsBytes && text[length] != '\0') ++length;
+    if (length > kMaxSettingsBytes) return false;
+    out.assign(text, length);
+    return validSettings(out);
+}
+
 const Track* videoTrackOf(const Project& project) {
     const auto* sequence = findSequence(project, kSequence);
     if (sequence == nullptr) return nullptr;
@@ -72,8 +88,8 @@ std::int32_t statusOf(EditError error) {
 std::int32_t apply(Document& document, EditResult result, std::uint64_t* outClip) {
     const auto status = statusOf(result.error);
     if (status != VXE_OK) return status;
-    if (outClip != nullptr) *outClip = result.insertedClip;
     document.commit(std::move(result.project));
+    if (outClip != nullptr) *outClip = result.insertedClip;
     return VXE_OK;
 }
 
@@ -138,7 +154,8 @@ double vxe_duration(const vxe_project* project) {
 
 int32_t vxe_append(vxe_project* project, uint64_t media, double source_in, double source_out,
                    uint64_t* out_clip) {
-    if (project == nullptr) return VXE_INVALID_ARGUMENT;
+    if (project == nullptr || !validSeconds(source_in) || !validSeconds(source_out) || source_in < 0)
+        return VXE_INVALID_ARGUMENT;
 
     Clip clip;
     clip.media = media;
@@ -152,10 +169,12 @@ int32_t vxe_append(vxe_project* project, uint64_t media, double source_in, doubl
 
 int32_t vxe_insert(vxe_project* project, uint64_t media, double start, double source_in,
                    double source_out, uint64_t* out_clip) {
-    if (project == nullptr) return VXE_INVALID_ARGUMENT;
+    if (project == nullptr || !validSeconds(source_in) || !validSeconds(source_out) || source_in < 0)
+        return VXE_INVALID_ARGUMENT;
 
     Clip clip;
     clip.media = media;
+    if (!validSeconds(start)) return VXE_INVALID_ARGUMENT;
     clip.start = Time::fromSecondsDouble(start);
     clip.sourceIn = Time::fromSecondsDouble(source_in);
     clip.sourceOut = Time::fromSecondsDouble(source_out);
@@ -167,7 +186,7 @@ int32_t vxe_insert(vxe_project* project, uint64_t media, double start, double so
 }
 
 int32_t vxe_trim_start(vxe_project* project, uint64_t clip, double delta, int32_t ripple) {
-    if (project == nullptr) return VXE_INVALID_ARGUMENT;
+    if (project == nullptr || !validSeconds(delta)) return VXE_INVALID_ARGUMENT;
     return apply(project->document,
                  trimStart(project->document.project(), kSequence, kVideoTrack, clip,
                            Time::fromSecondsDouble(delta), ripple != 0),
@@ -175,7 +194,7 @@ int32_t vxe_trim_start(vxe_project* project, uint64_t clip, double delta, int32_
 }
 
 int32_t vxe_trim_end(vxe_project* project, uint64_t clip, double delta, int32_t ripple) {
-    if (project == nullptr) return VXE_INVALID_ARGUMENT;
+    if (project == nullptr || !validSeconds(delta)) return VXE_INVALID_ARGUMENT;
     return apply(project->document,
                  trimEnd(project->document.project(), kSequence, kVideoTrack, clip,
                          Time::fromSecondsDouble(delta), ripple != 0),
@@ -183,7 +202,7 @@ int32_t vxe_trim_end(vxe_project* project, uint64_t clip, double delta, int32_t 
 }
 
 int32_t vxe_split(vxe_project* project, uint64_t clip, double at, uint64_t* out_clip) {
-    if (project == nullptr) return VXE_INVALID_ARGUMENT;
+    if (project == nullptr || !validSeconds(at)) return VXE_INVALID_ARGUMENT;
     return apply(project->document,
                  splitClip(project->document.project(), kSequence, kVideoTrack, clip,
                            Time::fromSecondsDouble(at)),
@@ -191,7 +210,7 @@ int32_t vxe_split(vxe_project* project, uint64_t clip, double at, uint64_t* out_
 }
 
 int32_t vxe_move(vxe_project* project, uint64_t clip, double start) {
-    if (project == nullptr) return VXE_INVALID_ARGUMENT;
+    if (project == nullptr || !validSeconds(start)) return VXE_INVALID_ARGUMENT;
     return apply(project->document,
                  moveClip(project->document.project(), kSequence, kVideoTrack, clip,
                           Time::fromSecondsDouble(start)),
@@ -205,6 +224,55 @@ int32_t vxe_remove(vxe_project* project, uint64_t clip, int32_t ripple) {
                                              clip)
                           : liftClip(project->document.project(), kSequence, kVideoTrack, clip);
     return apply(project->document, edit, nullptr);
+}
+
+int32_t vxe_configure_clip(vxe_project* project, uint64_t clip, int32_t speed_numerator,
+                           int32_t speed_denominator, const char* settings) {
+    if (!project || !supportedSpeed(speed_numerator, speed_denominator)) return VXE_INVALID_ARGUMENT;
+    try {
+        std::string payload;
+        if (!readSettings(settings, payload)) return VXE_INVALID_ARGUMENT;
+        return apply(project->document,
+                     configureClip(project->document.project(), kSequence, kVideoTrack, clip,
+                                   speed_numerator, speed_denominator, payload), nullptr);
+    } catch (const std::exception&) { return VXE_VALIDATION_FAILED; }
+}
+
+const char* vxe_clip_settings(const vxe_project* project, uint64_t clip) {
+    if (!project) return nullptr;
+    const auto* track = videoTrackOf(project->document.project());
+    if (!track) return nullptr;
+    for (const auto& item : track->clips) if (item.id == clip) return item.settings.c_str();
+    return nullptr;
+}
+
+int32_t vxe_configure_project(vxe_project* project, const char* settings) {
+    if (!project) return VXE_INVALID_ARGUMENT;
+    try {
+        std::string payload;
+        if (!readSettings(settings, payload)) return VXE_INVALID_ARGUMENT;
+        return apply(project->document, configureProject(project->document.project(), payload), nullptr);
+    } catch (const std::exception&) { return VXE_VALIDATION_FAILED; }
+}
+
+const char* vxe_project_settings(const vxe_project* project) {
+    return project ? project->document.project().settings.c_str() : nullptr;
+}
+
+int32_t vxe_duplicate(vxe_project* project, uint64_t clip, uint64_t* out_clip) {
+    if (!project) return VXE_INVALID_ARGUMENT;
+    try {
+        return apply(project->document,
+                     duplicateClip(project->document.project(), kSequence, kVideoTrack, clip), out_clip);
+    } catch (const std::exception&) { return VXE_VALIDATION_FAILED; }
+}
+
+int32_t vxe_reorder(vxe_project* project, uint64_t clip, int32_t direction) {
+    if (!project || (direction != -1 && direction != 1)) return VXE_INVALID_ARGUMENT;
+    try {
+        return apply(project->document,
+                     reorderClip(project->document.project(), kSequence, kVideoTrack, clip, direction), nullptr);
+    } catch (const std::exception&) { return VXE_VALIDATION_FAILED; }
 }
 
 int32_t vxe_save(const vxe_project* project, const char* path) {

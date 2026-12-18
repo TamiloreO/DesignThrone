@@ -1,18 +1,39 @@
 # DesignThrone
 
-A professional-grade video editor for iPhone, iPad, and later Windows. Native UI on each platform over one shared, portable editing engine.
+**[Open the web editor](https://tamiloreo.github.io/DesignThrone/)** · [Windows setup](windows/README.md) · [iOS setup](ios/README.md)
 
-The App Store build comes first. Windows is a second front end over the same engine, not a rewrite.
+DesignThrone edits video on your device, without an account or watermark. Windows and iOS share a C++20 timeline. The browser edition runs independently and saves projects in the current browser.
 
-## Status
+## Try the web editor
 
-Planning is done and the engine is working: timeline model, edit operations, undo/redo, and a versioned project file format are implemented, exposed through a C ABI, and covered by 666 assertions plus a C-compiled ABI smoke test that pass on GCC with no compiler warnings.
+Press Play on the sample project, then pause and press **S** to split a clip. Choose **Projects → New project** to import your own footage. The theme selector next to Export switches between Mission Control, Rams / Braun and Dark Deco.
 
-The iOS app in `ios/` (target names still read VideoEditor) compiles. CI builds it for the iOS simulator on a macOS runner with XcodeGen and `xcodebuild`, next to a core test matrix on Ubuntu, macOS, and Windows. The app now reopens the last project, autosaving through the engine's own project file format after every edit.
+To run the [web source](web/README.md) locally with Node.js 22.13+ and pnpm 11.25.0:
 
-Distribution is a GitHub Actions pipeline that archives, signs, and uploads to App Store Connect, so no Mac is needed at any point. It is wired but unproven: it cannot run until the Apple Developer Program enrolment, the app record, and the API key exist. See [docs/testflight.md](docs/testflight.md).
+```sh
+cd web
+pnpm install --frozen-lockfile
+pnpm dev
+```
 
-There is no Metal renderer, no Windows shell, and no build in TestFlight yet.
+Open `http://localhost:3000/`. Run `pnpm test` and `pnpm build` from `web/` to check the code and produce `web/dist/`. GitHub Pages serves the root of `gh-pages`, not `main`. Pushing source changes here does not update the live site.
+
+## Windows PC
+
+See [Windows setup and builds](windows/README.md) for the desktop editor, setup executable, portable distribution and tests. [First edit and shortcuts](windows/Packaging/Quick-start.txt).
+
+## iPhone and iPad
+
+See [iOS setup and first edit](ios/README.md) for Xcode setup, the controls, supported formats and a release checklist. An iPhone-only install needs a signed build such as [TestFlight](docs/testflight.md). The unsigned simulator workflow does not distribute an app.
+
+## iOS features in this revision
+
+- Named projects, autosave, duplicate, rename and reopen, with support for the original single-project file.
+- Import movies from Photos or Files, then use a zoomable thumbnail timeline, drag trimming, frame stepping, split, duplicate, reorder, delete, undo and redo.
+- Set clip speed, filters, color, cropping, rotation, mirroring, titles, volume and fades. Mix a looping soundtrack and add timed captions manually or from SRT.
+- Choose the output canvas and frame rate, export MP4 with progress and cancellation, then save to Photos or share.
+
+The portable engine and Swift persistence tests run without the Apple SDK. The SwiftUI interface, custom compositor, codec behavior and app signing require separate Apple-platform checks. The design documents below describe future scope too, not a list of verified shipping features.
 
 ## Documents
 
@@ -26,9 +47,10 @@ There is no Metal renderer, no Windows shell, and no build in TestFlight yet.
 ## Repository layout
 
 ```
-core/       Portable C++20 editing engine: timeline model, edit operations, render graph
-ios/        SwiftUI app, XcodeGen project definition, Phase 0 pipeline
-windows/    Native Windows shell (later phase)
+core/       Portable C++20 editing engine: timeline model, edit operations, persistence
+windows/    Desktop application, renderer, native bridge, tests and installer
+web/        Browser editor, local sample media, tests and production build configuration
+ios/        SwiftUI app, AVFoundation renderer, XcodeGen definition and tests
 docs/       Specifications, roadmap, and decision records
 ```
 
@@ -43,7 +65,7 @@ ctest --test-dir build --output-on-failure
 
 The core has no platform dependencies and no external libraries, so it builds on macOS, Windows, and Linux. CI runs the same suite on all three, in Debug and Release.
 
-Apps talk to the core through `core/include/vx/c_api.h`, a plain C ABI. That keeps Swift and the future Windows front end free of C++ interop, and lets the C++ internals change without touching either app.
+Apps talk to the core through `core/include/vx/c_api.h`, a plain C ABI. That keeps Swift and the Windows front end free of C++ interop, and lets the C++ internals change without touching either app.
 
 ## Constraints that shape the design
 

@@ -1,0 +1,12 @@
+DesignThrone | Sample project: Apollo / First light
+
+An illustrative montage, not a continuous historical record. Sample material is credited to NASA. NASA does not sponsor or endorse this application.
+
+Liftoff.mp4 and thumbnail: a short simulated camera move over NASA photograph S69-39961, Apollo 11 Lifts Off, July 16, 1969. https://www.nasa.gov/image-article/apollo-11-lifts-off/
+Houston.webp: Robert Markowitz / NASA Johnson Space Center, restored Apollo Mission Control, JSC2019E035060, 2019. https://www.nasa.gov/johnson/history/apollo-mcc-restoration/
+Earthrise.webp: NASA / Bill Anders, Apollo 8, December 24, 1968. https://www.nasa.gov/image-article/apollo-8-earthrise/
+Countdown.mp3: NASA Historical Sounds, Apollo 11: We Have a Lift-Off. https://www.nasa.gov/historical-sounds/
+NASA media usage: https://www.nasa.gov/nasa-brand-center/images-and-media/
+
+Design references and two resized NASA WebP files via TamiloreO/style-labs, revision 0ddec06. https://github.com/TamiloreO/style-labs
+Style references: Mission Control, Rams / Braun, Dark Deco. See Style-Labs-LICENSE.txt. Other notices in licenses/.

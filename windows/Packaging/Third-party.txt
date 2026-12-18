@@ -1,0 +1,41 @@
+DesignThrone for Windows | Third-party software
+
+The Tools folder contains unmodified ffmpeg.exe and ffprobe.exe, launched as separate processes. They are not part of the MIT-licensed editor. FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
+
+Build: FFmpeg 9.1 essentials x64, Gyan Doshi, 2026-11-20, GPL version 3.
+License text: Tools\LICENSE. Configuration and library versions: Tools\README.txt.
+Publisher: https://www.gyan.dev/ffmpeg/builds/
+Original package: https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip
+SHA-256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+Checksum: https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip.sha256
+FFmpeg source revision listed by the publisher: https://github.com/FFmpeg/FFmpeg/commit/74e4393595
+Source archive: https://github.com/FFmpeg/FFmpeg/archive/74e4393595.tar.gz
+Project: https://ffmpeg.org/
+
+The desktop engine is built with MinGW-w64 GCC. GCC runtime components are covered by the GCC Runtime Library Exception: https://www.gnu.org/licenses/gcc-exception-3.1.html
+Installer: Nullsoft Scriptable Install System (NSIS), https://nsis.sourceforge.io/License
+
+This development package is intended for personal testing. Before public or commercial distribution, review the bundled components, provide complete corresponding sources for any redistributed GPL tools and libraries, and review codec licensing for the intended markets.
+
+Theme palettes and design references: TamiloreO/style-labs, revision 0ddec06 (Mission Control, Rams / Braun, Dark Deco).
+MIT License
+
+Copyright (c) 2026 TamiloreO
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

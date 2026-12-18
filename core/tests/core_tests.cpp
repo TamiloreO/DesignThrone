@@ -692,6 +692,207 @@ void testClipLookup() {
     CHECK(!locateClip(sequence, 424242).has_value());
 }
 
+
+void testConfigurationIsAtomicAndPreservesGaps() {
+    auto a = appendClip(makeProject(), kSeq, kVideoTrack, makeClip(0, 5));
+    auto b = insertClip(a.project, kSeq, kVideoTrack, makeClip(7, 3));
+    const auto id = a.insertedClip;
+    Document document(b.project);
+    const auto before = toJson(document.project());
+    auto configured = configureClip(document.project(), kSeq, kVideoTrack, id, 1, 2, "eyJ4IjoxfQ==");
+    CHECK(configured.ok());
+    document.commit(configured.project);
+    CHECK_EQ(document.undoDepth(), std::size_t(1));
+    CHECK_EQ(videoTrack(document.project()).clips[0].duration().ns, Time::fromSeconds(10).ns);
+    CHECK_EQ(videoTrack(document.project()).clips[1].start.ns, Time::fromSeconds(12).ns);
+    CHECK_EQ(videoTrack(document.project()).clips[0].settings, std::string("eyJ4IjoxfQ=="));
+    const auto after = toJson(document.project());
+    CHECK(document.undo());
+    CHECK_EQ(toJson(document.project()), before);
+    CHECK(document.redo());
+    CHECK_EQ(toJson(document.project()), after);
+    CHECK(!configureClip(document.project(), kSeq, kVideoTrack, id, 4, 5, "bad").ok());
+    CHECK_EQ(toJson(document.project()), after);
+    CHECK(!configureClip(document.project(), kSeq, kAudioTrack, id, 1, 1, "").ok());
+    CHECK(!trimEnd(document.project(), kSeq, kAudioTrack, id, Time(1), true).ok());
+    constexpr int speeds[][2] = {{1,4},{1,2},{3,4},{1,1},{5,4},{3,2},{2,1},{3,1},{4,1}};
+    for (const auto& speed : speeds) {
+        auto result = configureClip(b.project, kSeq, kVideoTrack, id, speed[0], speed[1], "");
+        CHECK(result.ok());
+        CHECK_EQ(videoTrack(result.project).clips[0].duration().ns,
+                 mulDiv(Time::fromSeconds(5).ns, speed[1], speed[0]));
+        CHECK_EQ((videoTrack(result.project).clips[1].start - videoTrack(result.project).clips[0].end()).ns,
+                 Time::fromSeconds(2).ns);
+    }
+    CHECK(supportedSpeed(2, 4));
+    CHECK(!supportedSpeed(INT32_MAX, 1));
+}
+
+void testDuplicateAndReorderPreserveTimingAndMetadata() {
+    Clip original = makeClip(0, 6);
+    original.speedNumerator = 2;
+    original.settings = "Y2xpcA==";
+    original.name = "custom";
+    original.enabled = false;
+    auto a = appendClip(makeProject(), kSeq, kVideoTrack, original);
+    auto b = insertClip(a.project, kSeq, kVideoTrack, makeClip(5, 4));
+    auto c = insertClip(b.project, kSeq, kVideoTrack, makeClip(12, 2));
+    auto duplicated = duplicateClip(c.project, kSeq, kVideoTrack, a.insertedClip);
+    CHECK(duplicated.ok());
+    const auto& copies = videoTrack(duplicated.project).clips;
+    CHECK_EQ(copies.size(), std::size_t(4));
+    CHECK(copies[1].id != copies[0].id);
+    CHECK_EQ(copies[1].start.ns, copies[0].end().ns);
+    CHECK_EQ(copies[1].settings, copies[0].settings);
+    CHECK_EQ(copies[1].name, copies[0].name);
+    CHECK_EQ(copies[1].enabled, copies[0].enabled);
+    CHECK_EQ(copies[1].sourceIn.ns, copies[0].sourceIn.ns);
+    CHECK_EQ(copies[1].sourceOut.ns, copies[0].sourceOut.ns);
+    CHECK_EQ(copies[1].speedNumerator, copies[0].speedNumerator);
+    CHECK_EQ(copies[2].start.ns, Time::fromSeconds(8).ns);
+    CHECK_EQ(copies[3].start.ns, Time::fromSeconds(15).ns);
+    const auto before = toJson(c.project);
+    auto reordered = reorderClip(c.project, kSeq, kVideoTrack, a.insertedClip, 1);
+    CHECK(reordered.ok());
+    const auto& swapped = videoTrack(reordered.project).clips;
+    CHECK_EQ(swapped[0].id, b.insertedClip);
+    CHECK_EQ(swapped[0].start.ns, 0);
+    CHECK_EQ(swapped[1].start.ns, Time::fromSeconds(6).ns);
+    CHECK_EQ(swapped[1].end().ns, Time::fromSeconds(9).ns);
+    CHECK_EQ(swapped[2].start.ns, Time::fromSeconds(12).ns);
+    CHECK_EQ(swapped[1].settings, original.settings);
+    auto reversed = reorderClip(reordered.project, kSeq, kVideoTrack, a.insertedClip, -1);
+    CHECK(reversed.ok());
+    CHECK_EQ(toJson(reversed.project), before);
+    CHECK(!reorderClip(c.project, kSeq, kVideoTrack, a.insertedClip, -1).ok());
+    CHECK(!reorderClip(c.project, kSeq, kVideoTrack, c.insertedClip, 1).ok());
+    CHECK(!reorderClip(c.project, kSeq, kVideoTrack, a.insertedClip, 0).ok());
+    CHECK(!duplicateClip(c.project, kSeq, kVideoTrack, 999).ok());
+    Document history(c.project);
+    history.commit(duplicated.project);
+    CHECK(history.undo());
+    CHECK_EQ(toJson(history.project()), before);
+    CHECK(history.redo());
+    CHECK_EQ(toJson(history.project()), toJson(duplicated.project));
+}
+
+void testRippleHeadExtensionAtZeroAndRounding() {
+    Clip clip = makeClip(0, 10);
+    clip.sourceIn = Time::fromSeconds(2);
+    auto a = appendClip(makeProject(), kSeq, kVideoTrack, clip);
+    auto b = insertClip(a.project, kSeq, kVideoTrack, makeClip(10, 3));
+    auto extended = trimStart(b.project, kSeq, kVideoTrack, a.insertedClip, Time::fromSeconds(-5), true);
+    CHECK(extended.ok());
+    CHECK_EQ(videoTrack(extended.project).clips[0].start.ns, 0);
+    CHECK_EQ(videoTrack(extended.project).clips[0].sourceIn.ns, 0);
+    CHECK_EQ(videoTrack(extended.project).clips[1].start.ns, Time::fromSeconds(12).ns);
+    CHECK(!trimStart(b.project, kSeq, kVideoTrack, a.insertedClip, Time::fromSeconds(-1), false).ok());
+    constexpr int speeds[][2] = {{1,4},{1,2},{3,4},{1,1},{5,4},{3,2},{2,1},{3,1},{4,1}};
+    for (const auto& speed : speeds) {
+        for (int sourceLength = 20; sourceLength < 35; ++sourceLength) {
+            Clip odd;
+            odd.sourceIn = Time(7);
+            odd.sourceOut = Time(sourceLength + 7);
+            odd.speedNumerator = speed[0];
+            odd.speedDenominator = speed[1];
+            odd.settings = "b2Rk";
+            auto first = appendClip(makeProject(), kSeq, kVideoTrack, odd);
+            auto later = appendClip(first.project, kSeq, kVideoTrack, makeClip(0, 1));
+            const auto oldEnd = videoTrack(later.project).clips[0].end();
+            auto trimmed = trimStart(later.project, kSeq, kVideoTrack, first.insertedClip, Time(3), false);
+            CHECK(trimmed.ok());
+            if (trimmed.ok()) CHECK_EQ(videoTrack(trimmed.project).clips[0].end().ns, oldEnd.ns);
+            Clip addition;
+            addition.start = Time(oldEnd.ns / 2);
+            addition.sourceOut = Time(2);
+            auto inserted = insertClip(later.project, kSeq, kVideoTrack, addition);
+            CHECK(inserted.ok());
+            auto overwritten = overwriteClip(later.project, kSeq, kVideoTrack, addition);
+            CHECK(overwritten.ok());
+            auto split = splitClip(later.project, kSeq, kVideoTrack, first.insertedClip, Time(oldEnd.ns / 2));
+            CHECK(split.ok());
+            if (split.ok()) {
+                const auto& halves = videoTrack(split.project).clips;
+                CHECK_EQ(halves[0].end().ns, halves[1].start.ns);
+                CHECK_EQ(halves[1].end().ns, halves[2].start.ns);
+                CHECK_EQ(halves[0].sourceOut.ns, halves[1].sourceIn.ns);
+                CHECK_EQ(halves[1].settings, odd.settings);
+            }
+        }
+    }
+}
+
+void testOpaqueSettingsPersistenceAndValidation() {
+    Clip clip = makeClip(0, 5);
+    clip.settings = "opaque \"quoted\"\\value\n\t\xc3\xa9\xf0\x9f\x8e\xac";
+    auto a = appendClip(makeProject(), kSeq, kVideoTrack, clip);
+    auto settings = configureProject(a.project, "eyJ3aWR0aCI6MTkyMH0=");
+    CHECK(settings.ok());
+    const auto text = toJson(settings.project);
+    auto parsed = parseProjectJson(text);
+    CHECK(parsed.ok);
+    CHECK_EQ(parsed.project.settings, settings.project.settings);
+    CHECK_EQ(videoTrack(parsed.project).clips[0].settings, clip.settings);
+    CHECK_EQ(toJson(parsed.project), text);
+    const auto path = scratchPath("vx_settings.vxproj");
+    CHECK(saveProjectToFile(settings.project, path));
+    Project loaded;
+    CHECK(loadProjectFromFile(path, loaded));
+    CHECK_EQ(toJson(loaded), text);
+    std::filesystem::remove(path);
+    auto legacy = parseProjectJson(toJson(a.project).replace(toJson(a.project).find("\"settings\":"),
+                           std::string("\"settings\":").size(), "\"unknownSettings\":"));
+    CHECK(legacy.ok);
+    CHECK_EQ(legacy.project.settings, std::string());
+    CHECK_EQ(videoTrack(legacy.project).clips[0].settings, std::string());
+    CHECK(!validSettings(std::string(1, static_cast<char>(0xff))));
+    CHECK(!validSettings(std::string("a\0b", 3)));
+    CHECK(!validSettings("\xed\xa0\x80"));
+    CHECK(!configureProject(a.project, std::string(kMaxSettingsBytes + 1, 'a')).ok());
+    CHECK(configureProject(a.project, "").ok());
+    std::string wrong = text;
+    auto pos = wrong.find("\"settings\":");
+    auto end = wrong.find(',', pos);
+    wrong.replace(pos, end - pos, "\"settings\":42");
+    CHECK(!parseProjectJson(wrong).ok);
+    auto badSpeed = toJson(a.project);
+    pos = badSpeed.find("\"speedNumerator\":1");
+    badSpeed.replace(pos, std::string("\"speedNumerator\":1").size(), "\"speedNumerator\":4294967297");
+    CHECK(!parseProjectJson(badSpeed).ok);
+    auto badClipSettings = toJson(a.project);
+    pos = badClipSettings.find("\"settings\":");
+    badClipSettings.replace(pos, badClipSettings.find('}', pos) - pos, "\"settings\":false");
+    const auto invalidClip = parseProjectJson(badClipSettings);
+    CHECK(!invalidClip.ok);
+    CHECK(invalidClip.error.find("expected a string for 'settings'") != std::string::npos);
+    auto oldProject = makeProject();
+    const auto oldText = toJson(oldProject);
+    CHECK(oldText.find("\"settings\"") == std::string::npos);
+    CHECK_EQ(toJson(parseProjectJson(oldText).project), oldText);
+    CHECK(validSettings(std::string(kMaxSettingsBytes, 'a')));
+    auto tiny = makeClip(0, 1);
+    tiny.sourceOut = Time(1);
+    auto tinyProject = appendClip(makeProject(), kSeq, kVideoTrack, tiny);
+    CHECK(tinyProject.ok());
+    CHECK_EQ(configureClip(tinyProject.project, kSeq, kVideoTrack, tinyProject.insertedClip,
+                           4, 1, "new").error, EditError::WouldProduceEmptyClip);
+    Document history(a.project);
+    history.commit(settings.project);
+    CHECK(history.undo());
+    CHECK(history.project().settings.empty());
+    CHECK(history.redo());
+    CHECK_EQ(history.project().settings, settings.project.settings);
+}
+
+void testOverflowEditsAreRejected() {
+    auto a = appendClip(makeProject(), kSeq, kVideoTrack, makeClip(0, 5));
+    auto huge = moveClip(a.project, kSeq, kVideoTrack, a.insertedClip, Time(INT64_MAX - 1));
+    CHECK(!huge.ok());
+    CHECK(!trimEnd(a.project, kSeq, kVideoTrack, a.insertedClip, Time(INT64_MAX), true).ok());
+    CHECK_EQ((Time(INT64_MAX) + Time(1)).ns, INT64_MAX);
+    CHECK_EQ((Time(INT64_MIN) - Time(1)).ns, INT64_MIN);
+}
+
 }  // namespace
 
 int main() {
@@ -724,6 +925,11 @@ int main() {
     RUN(testValidationCatchesOverlap);
     RUN(testUndoAndRedoRestoreExactState);
     RUN(testClipLookup);
+    RUN(testConfigurationIsAtomicAndPreservesGaps);
+    RUN(testDuplicateAndReorderPreserveTimingAndMetadata);
+    RUN(testRippleHeadExtensionAtZeroAndRounding);
+    RUN(testOpaqueSettingsPersistenceAndValidation);
+    RUN(testOverflowEditsAreRejected);
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

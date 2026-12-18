@@ -33,8 +33,13 @@ ClipId splitInPlace(Track& track, std::size_t index, const Time& at, ClipId newI
     right.start = at;
     right.sourceIn = left.sourceIn + sourceOffset;
 
+    const auto oldEnd = left.end();
     left.sourceOut = right.sourceIn;
-
+    right.start = left.end();
+    const auto shift = right.end() - oldEnd;
+    for (auto& other : track.clips) {
+        if (other.id != left.id && other.start >= oldEnd) other.start += shift;
+    }
     track.clips.push_back(right);
     return right.id;
 }
@@ -109,13 +114,15 @@ EditResult appendClip(const Project& project, SequenceId sequenceId, TrackId tra
     auto* track = findTrack(*sequence, trackId);
     if (!track) return fail(EditError::UnknownTrack);
 
-    if (clip.sourceOut <= clip.sourceIn) return fail(EditError::InvalidRange);
+    if (clip.sourceOut <= clip.sourceIn || clip.sourceIn.isNegative() ||
+        clip.speedNumerator <= 0 || clip.speedDenominator <= 0) return fail(EditError::InvalidRange);
 
     Time end = Time::zero();
     for (const auto& existing : track->clips) {
         if (existing.end() > end) end = existing.end();
     }
 
+    if (next.nextId >= static_cast<std::uint64_t>(INT64_MAX)) return fail(EditError::InvalidRange);
     const auto insertedId = next.allocateId();
     clip.id = insertedId;
     clip.start = end;
@@ -133,23 +140,31 @@ EditResult insertClip(const Project& project, SequenceId sequenceId, TrackId tra
     auto* track = findTrack(*sequence, trackId);
     if (!track) return fail(EditError::UnknownTrack);
 
-    if (clip.sourceOut <= clip.sourceIn || clip.start.isNegative()) {
+    if (clip.sourceOut <= clip.sourceIn || clip.sourceIn.isNegative() || clip.start.isNegative() ||
+        clip.speedNumerator <= 0 || clip.speedDenominator <= 0) {
         return fail(EditError::InvalidRange);
     }
 
     const auto duration = clip.duration();
     if (duration.isZero()) return fail(EditError::WouldProduceEmptyClip);
 
-    const auto insertAt = clip.start;
+    auto insertAt = clip.start;
 
     for (std::size_t i = 0; i < track->clips.size(); ++i) {
         const auto& existing = track->clips[i];
         if (existing.start < insertAt && insertAt < existing.end()) {
-            splitInPlace(*track, i, insertAt, next.allocateId());
+            const auto rightId = splitInPlace(*track, i, insertAt, next.allocateId());
+            // Slow-speed source ticks may span several timeline nanoseconds.
+            // Insert at the representable split boundary, not inside its tail.
+            for (const auto& part : track->clips) {
+                if (part.id == rightId) { insertAt = part.start; break; }
+            }
+            clip.start = insertAt;
             break;
         }
     }
 
+    if (next.nextId >= static_cast<std::uint64_t>(INT64_MAX)) return fail(EditError::InvalidRange);
     const auto insertedId = next.allocateId();
     clip.id = insertedId;
 
@@ -171,7 +186,8 @@ EditResult overwriteClip(const Project& project, SequenceId sequenceId, TrackId 
     auto* track = findTrack(*sequence, trackId);
     if (!track) return fail(EditError::UnknownTrack);
 
-    if (clip.sourceOut <= clip.sourceIn || clip.start.isNegative()) {
+    if (clip.sourceOut <= clip.sourceIn || clip.sourceIn.isNegative() || clip.start.isNegative() ||
+        clip.speedNumerator <= 0 || clip.speedDenominator <= 0) {
         return fail(EditError::InvalidRange);
     }
 
@@ -202,8 +218,13 @@ EditResult overwriteClip(const Project& project, SequenceId sequenceId, TrackId 
             const auto offset = rangeEnd - existing.start;
             right.id = next.allocateId();
             right.start = rangeEnd;
-            right.sourceIn = existing.sourceIn +
-                             scaleBySpeed(offset, existing.speedNumerator, existing.speedDenominator);
+            auto sourceOffset = scaleBySpeed(offset, existing.speedNumerator, existing.speedDenominator);
+            // Round the right cut up: truncation here can extend the retained
+            // tail beyond its original out point and overlap the next clip.
+            const auto remainder = ((offset.ns % existing.speedDenominator) *
+                                    existing.speedNumerator) % existing.speedDenominator;
+            if (remainder != 0) sourceOffset += Time(1);
+            right.sourceIn = existing.sourceIn + sourceOffset;
             if (right.sourceOut > right.sourceIn) result.push_back(right);
         }
     }
@@ -242,7 +263,7 @@ EditResult rippleDeleteClip(const Project& project, SequenceId sequenceId, Track
     if (!track) return fail(EditError::UnknownTrack);
 
     const auto found = locateClip(*sequence, clipId);
-    if (!found) return fail(EditError::UnknownClip);
+    if (!found || sequence->tracks[found->trackIndex].id != trackId) return fail(EditError::UnknownClip);
 
     const auto start = track->clips[found->clipIndex].start;
     const auto duration = track->clips[found->clipIndex].duration();
@@ -267,7 +288,7 @@ EditResult splitClip(const Project& project, SequenceId sequenceId, TrackId trac
     if (!track) return fail(EditError::UnknownTrack);
 
     const auto found = locateClip(*sequence, clipId);
-    if (!found) return fail(EditError::UnknownClip);
+    if (!found || sequence->tracks[found->trackIndex].id != trackId) return fail(EditError::UnknownClip);
 
     const auto& target = track->clips[found->clipIndex];
     if (at <= target.start || at >= target.end()) return fail(EditError::InvalidRange);
@@ -289,7 +310,7 @@ EditResult trimStart(const Project& project, SequenceId sequenceId, TrackId trac
     if (!track) return fail(EditError::UnknownTrack);
 
     const auto found = locateClip(*sequence, clipId);
-    if (!found) return fail(EditError::UnknownClip);
+    if (!found || sequence->tracks[found->trackIndex].id != trackId) return fail(EditError::UnknownClip);
 
     Clip& target = track->clips[found->clipIndex];
 
@@ -298,16 +319,15 @@ EditResult trimStart(const Project& project, SequenceId sequenceId, TrackId trac
     if (target.sourceIn + sourceDelta < Time::zero()) {
         sourceDelta = Time::zero() - target.sourceIn;
     }
-    if (target.sourceOut - sourceDelta <= target.sourceIn) {
+    if (sourceDelta.ns >= target.sourceOut.ns - target.sourceIn.ns) {
         return fail(EditError::WouldProduceEmptyClip);
     }
     // The source range may have been clamped at the head of the media, so the
     // timeline move has to follow the clamped amount rather than the request.
     const auto effectiveDelta =
         unscaleBySpeed(sourceDelta, target.speedNumerator, target.speedDenominator);
-    if (target.start + effectiveDelta < Time::zero()) return fail(EditError::InvalidRange);
+    if (!ripple && target.start + effectiveDelta < Time::zero()) return fail(EditError::InvalidRange);
 
-    const auto oldStart = target.start;
     const auto oldEnd = target.end();
     target.sourceIn = target.sourceIn + sourceDelta;
 
@@ -322,7 +342,10 @@ EditResult trimStart(const Project& project, SequenceId sequenceId, TrackId trac
             if (other.start >= oldEnd) other.start = other.start + shift;
         }
     } else {
-        target.start = oldStart + effectiveDelta;
+        // Derive the move from actual rounded durations, not a second inverse
+        // speed conversion. This keeps the old out point exactly fixed.
+        target.start = oldEnd - target.duration();
+        if (target.start.isNegative()) return fail(EditError::InvalidRange);
     }
 
     sortClips(*track);
@@ -339,7 +362,7 @@ EditResult trimEnd(const Project& project, SequenceId sequenceId, TrackId trackI
     if (!track) return fail(EditError::UnknownTrack);
 
     const auto found = locateClip(*sequence, clipId);
-    if (!found) return fail(EditError::UnknownClip);
+    if (!found || sequence->tracks[found->trackIndex].id != trackId) return fail(EditError::UnknownClip);
 
     Clip& target = track->clips[found->clipIndex];
 
@@ -376,7 +399,7 @@ EditResult moveClip(const Project& project, SequenceId sequenceId, TrackId track
     if (newStart.isNegative()) return fail(EditError::InvalidRange);
 
     const auto found = locateClip(*sequence, clipId);
-    if (!found) return fail(EditError::UnknownClip);
+    if (!found || sequence->tracks[found->trackIndex].id != trackId) return fail(EditError::UnknownClip);
 
     const auto duration = track->clips[found->clipIndex].duration();
     const auto rangeEnd = newStart + duration;
@@ -391,6 +414,81 @@ EditResult moveClip(const Project& project, SequenceId sequenceId, TrackId track
     track->clips[found->clipIndex].start = newStart;
     sortClips(*track);
 
+    if (!validate(next).ok()) return fail(EditError::ValidationFailed);
+    return succeed(std::move(next));
+}
+
+
+EditResult configureClip(const Project& project, SequenceId sequenceId, TrackId trackId,
+                         ClipId clipId, std::int32_t numerator, std::int32_t denominator,
+                         const std::string& settings) {
+    if (!supportedSpeed(numerator, denominator) || !validSettings(settings))
+        return fail(EditError::InvalidRange);
+    Project next = project;
+    auto* sequence = findSequence(next, sequenceId);
+    if (!sequence) return fail(EditError::UnknownSequence);
+    auto* track = findTrack(*sequence, trackId);
+    if (!track) return fail(EditError::UnknownTrack);
+    auto it = std::find_if(track->clips.begin(), track->clips.end(),
+                           [clipId](const Clip& c) { return c.id == clipId; });
+    if (it == track->clips.end()) return fail(EditError::UnknownClip);
+    const auto oldDuration = it->duration();
+    it->speedNumerator = numerator;
+    it->speedDenominator = denominator;
+    it->settings = settings;
+    if (it->duration().ns <= 0) return fail(EditError::WouldProduceEmptyClip);
+    const auto shift = it->duration() - oldDuration;
+    for (auto later = it + 1; later != track->clips.end(); ++later) {
+        if (shift.ns > 0 && later->start.ns > INT64_MAX - shift.ns)
+            return fail(EditError::InvalidRange);
+        later->start += shift;
+    }
+    if (!validate(next).ok()) return fail(EditError::ValidationFailed);
+    return succeed(std::move(next));
+}
+
+EditResult configureProject(const Project& project, const std::string& settings) {
+    if (!validSettings(settings)) return fail(EditError::InvalidRange);
+    Project next = project;
+    next.settings = settings;
+    if (!validate(next).ok()) return fail(EditError::ValidationFailed);
+    return succeed(std::move(next));
+}
+
+EditResult duplicateClip(const Project& project, SequenceId sequenceId, TrackId trackId, ClipId clipId) {
+    const auto* sequence = findSequence(project, sequenceId);
+    if (!sequence) return fail(EditError::UnknownSequence);
+    const auto* track = findTrack(*sequence, trackId);
+    if (!track) return fail(EditError::UnknownTrack);
+    for (const auto& clip : track->clips) {
+        if (clip.id != clipId) continue;
+        Clip duplicate = clip;
+        duplicate.start = clip.end();
+        return insertClip(project, sequenceId, trackId, std::move(duplicate));
+    }
+    return fail(EditError::UnknownClip);
+}
+
+EditResult reorderClip(const Project& project, SequenceId sequenceId, TrackId trackId,
+                       ClipId clipId, std::int32_t direction) {
+    if (direction != -1 && direction != 1) return fail(EditError::InvalidRange);
+    Project next = project;
+    auto* sequence = findSequence(next, sequenceId);
+    if (!sequence) return fail(EditError::UnknownSequence);
+    auto* track = findTrack(*sequence, trackId);
+    if (!track) return fail(EditError::UnknownTrack);
+    auto it = std::find_if(track->clips.begin(), track->clips.end(),
+                           [clipId](const Clip& c) { return c.id == clipId; });
+    if (it == track->clips.end()) return fail(EditError::UnknownClip);
+    if ((direction == -1 && it == track->clips.begin()) ||
+        (direction == 1 && it + 1 == track->clips.end())) return fail(EditError::InvalidRange);
+    auto left = direction == -1 ? it - 1 : it;
+    auto right = left + 1;
+    const auto start = left->start;
+    const auto gap = right->start - left->end();
+    std::swap(*left, *right);
+    left->start = start;
+    right->start = left->end() + gap;
     if (!validate(next).ok()) return fail(EditError::ValidationFailed);
     return succeed(std::move(next));
 }

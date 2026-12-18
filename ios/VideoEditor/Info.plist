@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Video Editor</string>
+	<string>DesignThrone</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -26,8 +26,13 @@
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose videos to edit. Your footage stays on this device.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Record a voiceover on top of your timeline.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save your exported video to Photos when you choose Save to Photos.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiredDeviceCapabilities</key>

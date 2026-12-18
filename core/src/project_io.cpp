@@ -19,6 +19,9 @@ namespace {
 // a few hundred lines here beats vendoring a parser for the whole platform.
 // ---------------------------------------------------------------------------
 
+// A vector may hold an incomplete type. Instantiating std::pair with the
+// still-incomplete JsonValue breaks Clang with some standard libraries.
+struct JsonMember;
 struct JsonValue {
     enum class Type { Null, Bool, Number, String, Array, Object };
 
@@ -29,44 +32,57 @@ struct JsonValue {
     double number = 0.0;
     std::string text;
     std::vector<JsonValue> items;
-    std::vector<std::pair<std::string, JsonValue>> members;
+    std::vector<JsonMember> members;
 
-    static JsonValue makeBool(bool value) {
-        JsonValue node;
-        node.type = Type::Bool;
-        node.boolean = value;
-        return node;
-    }
-    static JsonValue makeInt(std::int64_t value) {
-        JsonValue node;
-        node.type = Type::Number;
-        node.isInteger = true;
-        node.integer = value;
-        node.number = static_cast<double>(value);
-        return node;
-    }
-    static JsonValue makeString(std::string value) {
-        JsonValue node;
-        node.type = Type::String;
-        node.text = std::move(value);
-        return node;
-    }
-    static JsonValue makeObject() {
-        JsonValue node;
-        node.type = Type::Object;
-        return node;
-    }
-    static JsonValue makeArray() {
-        JsonValue node;
-        node.type = Type::Array;
-        return node;
-    }
-
-    JsonValue& set(const char* key, JsonValue value) {
-        members.emplace_back(key, std::move(value));
-        return *this;
-    }
+    static JsonValue makeBool(bool value);
+    static JsonValue makeInt(std::int64_t value);
+    static JsonValue makeString(std::string value);
+    static JsonValue makeObject();
+    static JsonValue makeArray();
+    JsonValue& set(const char* key, JsonValue value);
 };
+
+struct JsonMember {
+    std::string key;
+    JsonValue value;
+    JsonMember(std::string k, JsonValue v) : key(std::move(k)), value(std::move(v)) {}
+};
+
+JsonValue JsonValue::makeBool(bool value) {
+    JsonValue node;
+    node.type = Type::Bool;
+    node.boolean = value;
+    return node;
+}
+JsonValue JsonValue::makeInt(std::int64_t value) {
+    JsonValue node;
+    node.type = Type::Number;
+    node.isInteger = true;
+    node.integer = value;
+    node.number = static_cast<double>(value);
+    return node;
+}
+JsonValue JsonValue::makeString(std::string value) {
+    JsonValue node;
+    node.type = Type::String;
+    node.text = std::move(value);
+    return node;
+}
+JsonValue JsonValue::makeObject() {
+    JsonValue node;
+    node.type = Type::Object;
+    return node;
+}
+JsonValue JsonValue::makeArray() {
+    JsonValue node;
+    node.type = Type::Array;
+    return node;
+}
+
+JsonValue& JsonValue::set(const char* key, JsonValue value) {
+    members.emplace_back(key, std::move(value));
+    return *this;
+}
 
 void appendEscaped(std::string& out, const std::string& value) {
     out += '"';
@@ -124,9 +140,9 @@ void dump(const JsonValue& value, std::string& out) {
             for (const auto& member : value.members) {
                 if (!first) out += ',';
                 first = false;
-                appendEscaped(out, member.first);
+                appendEscaped(out, member.key);
                 out += ':';
-                dump(member.second, out);
+                dump(member.value, out);
             }
             out += '}';
             break;
@@ -420,7 +436,7 @@ private:
 const JsonValue* member(const JsonValue& object, const char* key) {
     if (object.type != JsonValue::Type::Object) return nullptr;
     for (const auto& entry : object.members) {
-        if (entry.first == key) return &entry.second;
+        if (entry.key == key) return &entry.value;
     }
     return nullptr;
 }
@@ -498,10 +514,16 @@ bool readClip(const JsonValue& node, Clip& clip, std::string& error) {
     if (!readInt(node, "speedNumerator", speedNumerator, error)) return false;
     if (!readInt(node, "speedDenominator", speedDenominator, error)) return false;
     if (!readString(node, "name", clip.name, error)) return false;
+    if (!readString(node, "settings", clip.settings, error)) return false;
     if (!readBool(node, "enabled", clip.enabled, error)) return false;
 
     if (id <= 0) {
         error = "clip id must be positive";
+        return false;
+    }
+    if (speedNumerator <= 0 || speedNumerator > INT32_MAX ||
+        speedDenominator <= 0 || speedDenominator > INT32_MAX) {
+        error = "clip speed is out of range";
         return false;
     }
     clip.id = static_cast<ClipId>(id);
@@ -641,6 +663,7 @@ JsonValue clipJson(const Clip& clip) {
     node.set("speedDenominator", JsonValue::makeInt(clip.speedDenominator));
     node.set("enabled", JsonValue::makeBool(clip.enabled));
     node.set("name", JsonValue::makeString(clip.name));
+    if (!clip.settings.empty()) node.set("settings", JsonValue::makeString(clip.settings));
     return node;
 }
 
@@ -693,6 +716,7 @@ std::string toJson(const Project& project) {
     root.set("format", JsonValue::makeString(kProjectFormatName));
     root.set("version", JsonValue::makeInt(kProjectFormatVersion));
     root.set("name", JsonValue::makeString(project.name));
+    if (!project.settings.empty()) root.set("settings", JsonValue::makeString(project.settings));
     root.set("nextId", JsonValue::makeInt(static_cast<std::int64_t>(project.nextId)));
 
     JsonValue media = JsonValue::makeArray();
@@ -741,6 +765,7 @@ ParseResult parseProjectJson(const std::string& json) {
 
     Project project;
     if (!readString(root, "name", project.name, result.error)) return result;
+    if (!readString(root, "settings", project.settings, result.error)) return result;
 
     std::int64_t nextId = 1;
     if (!readInt(root, "nextId", nextId, result.error)) return result;
@@ -799,6 +824,10 @@ ParseResult parseProjectJson(const std::string& json) {
     for (const auto& item : project.media) {
         if (item.id > highest) highest = item.id;
     }
+    if (highest >= static_cast<std::uint64_t>(INT64_MAX)) {
+        result.error = "project id space exhausted";
+        return result;
+    }
     const auto minimum = static_cast<std::int64_t>(highest) + 1;
     if (nextId < minimum) nextId = minimum;
     project.nextId = static_cast<std::uint64_t>(nextId);
@@ -815,6 +844,10 @@ ParseResult parseProjectJson(const std::string& json) {
 }
 
 bool saveProjectToFile(const Project& project, const std::string& path, std::string* error) {
+    if (!validate(project).ok()) {
+        if (error != nullptr) *error = "cannot save an invalid project";
+        return false;
+    }
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file) {
         if (error != nullptr) *error = "could not open " + path + " for writing";

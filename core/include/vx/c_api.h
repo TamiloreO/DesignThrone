@@ -67,6 +67,18 @@ int32_t vxe_split(vxe_project* project, uint64_t clip, double at, uint64_t* out_
 int32_t vxe_move(vxe_project* project, uint64_t clip, double start);
 int32_t vxe_remove(vxe_project* project, uint64_t clip, int32_t ripple);
 
+// Settings are opaque UTF-8 (the app supplies base64), at most 1 MiB.
+// A non-null empty string clears settings; null is invalid. Configure is one
+// undo step including speed and ripple. Getters return NULL on invalid lookup;
+// otherwise the borrowed string remains valid until the next project mutation.
+int32_t vxe_configure_clip(vxe_project*, uint64_t clip, int32_t speed_numerator,
+                           int32_t speed_denominator, const char* settings);
+const char* vxe_clip_settings(const vxe_project*, uint64_t clip);
+int32_t vxe_configure_project(vxe_project*, const char* settings);
+const char* vxe_project_settings(const vxe_project*);
+int32_t vxe_duplicate(vxe_project*, uint64_t clip, uint64_t* out_clip);
+int32_t vxe_reorder(vxe_project*, uint64_t clip, int32_t direction);
+
 // Project files. vxe_last_error returns the reason for the most recent failure
 // on this thread, or an empty string when there is nothing to report.
 int32_t vxe_save(const vxe_project* project, const char* path);
