@@ -7,8 +7,8 @@ for tool in 7z python3 x86_64-w64-mingw32-objdump; do
     command -v "$tool" >/dev/null || fail "missing dependency: $tool"
 done
 output=$(realpath -- "$1")
-setup="$output/DesignThrone-1.0.0-Setup-x64.exe"
-portable="$output/DesignThrone-1.0.0-Portable-x64.zip"
+setup="$output/DesignThrone-1.1.0-Setup-x64.exe"
+portable="$output/DesignThrone-1.1.0-Portable-x64.zip"
 [[ -f $setup && -f $portable ]] || fail 'both named release downloads must exist'
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -126,9 +126,10 @@ native = pe(root / 'vxcore.dll', 0x8664, 3, dll=True)
 for tool in ('ffmpeg.exe', 'ffprobe.exe'):
     pe(root / 'Tools' / tool, 0x8664, 3)
 # Standard NSIS uses an x86 GUI launcher even when its payload is entirely x64.
-pe(output / 'DesignThrone-1.0.0-Setup-x64.exe', 0x14c, 2)
+pe(output / 'DesignThrone-1.1.0-Setup-x64.exe', 0x14c, 2)
 exports = set(re.findall(r'\]\s+(vxe_\w+)\s*$', native, re.MULTILINE))
 needed = set('''vxe_project_create vxe_project_destroy vxe_clip_count vxe_copy_clips
+vxe_cut_range vxe_split_styled vxe_trim_styled
 vxe_duration vxe_append vxe_trim_start vxe_trim_end vxe_split vxe_remove
 vxe_configure_clip vxe_clip_settings vxe_configure_project vxe_project_settings
 vxe_duplicate vxe_reorder vxe_can_undo vxe_can_redo vxe_undo vxe_redo

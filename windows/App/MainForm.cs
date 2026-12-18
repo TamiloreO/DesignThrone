@@ -107,24 +107,29 @@ namespace DesignThrone {
             edit("earlier","Earlier",70,()=>MoveClip(-1),"Move selected clip left   Alt+Left");
             edit("later","Later",60,()=>MoveClip(1),"Move selected clip right   Alt+Right");
             edit("delete","Delete",68,RemoveClip,"Ripple delete   Delete");controls["delete"].ForeColor=UI.Coral;
+            edit("effects","Effects…",87,Effects,"Transitions and timed stickers   Ctrl+T");
+            edit("cuts","Cuts…",75,CutRange,"Remove a range in selected clip   Ctrl+K");
             Command(toolbar,"minus","-",0,7,36,()=>timeline.Zoom(-1),"Zoom out");Command(toolbar,"fit","Fit",0,7,48,()=>timeline.Zoom(0),"Fit timeline");Command(toolbar,"plus","+",0,7,36,()=>timeline.Zoom(1),"Zoom in");
             timeline.Seek+=t=>Guard(()=>Seek(t));timeline.SelectClip+=id=>Guard(()=>SelectId(id));timeline.Trim+=(id,start,d)=>Guard(()=>{if(CanLeaveDraft())Trim(id,start,d);});
             inspector.ApplyClip+=(id,style,speed)=>Guard(()=>{engine.Configure(id,style,speed);selected=id;RefreshEdit(true,true);});
+            inspector.EditEffects+=()=>Guard(()=>{if(CanLeaveDraft())Effects();});
             inspector.ApplyProject+=o=>Guard(()=>ConfigureProject(o));inspector.PickMusic+=()=>Guard(ChooseMusic);inspector.EditCaptions+=()=>Guard(Captions);
             foot.Controls.Add(status);foot.Controls.Add(format);foot.Controls.Add(progress);format.TextAlign=ContentAlignment.MiddleRight;
             var cancel=Command(foot,"cancel","Cancel",0,2,76,()=>work?.Cancel(),"Cancel active operation");cancel.Height=26;cancel.Visible=false;
         }
         void Arrange(){
             int w=ClientSize.Width,h=ClientSize.Height,left=Math.Max(212,Math.Min(294,w/5)),right=Math.Min(340,Math.Max(295,w/4));
-            int th=Math.Max(155,Math.Min(228,h/4)),bar=h-th-31-46,top=60,mid=bar-top-4;
+            int toolbarHeight=w<1140?84:46;
+            int th=Math.Max(155,Math.Min(228,h/4)),bar=h-th-31-toolbarHeight,top=60,mid=bar-top-4;
             header.SetBounds(0,0,w,56);name.SetBounds(480,6,w-870,44);controls["theme"].Left=w-378;controls["help"].Left=w-207;controls["export"].Left=w-141;
             bin.SetBounds(0,top,left,mid);controls["add"].Left=left-104;list.SetBounds(0,50,left,mid-144);
             controls["link"].SetBounds(10,mid-83,left-20,31);controls["addMusic"].SetBounds(10,mid-44,(left-26)/2,32);controls["captions"].SetBounds(16+(left-26)/2,mid-44,(left-26)/2,32);
             int center=w-left-right-8;screen.SetBounds(left+4,top,center,mid);monitor.SetBounds(0,0,center,mid-46);empty.SetBounds((center-350)/2,(mid-46-135)/2,350,135);
             transport.SetBounds(0,mid-46,center,46);clock.SetBounds(12,0,125,46);int start=Math.Max(137,center/2-79);
             controls["prev"].Left=start;controls["play"].Left=start+43;controls["next"].Left=start+120;controls["mute"].Left=center-75;
-            inspector.SetBounds(w-right,top,right,mid);toolbar.SetBounds(0,bar,w,46);controls["minus"].Left=w-145;controls["fit"].Left=w-104;controls["plus"].Left=w-51;
-            timeline.SetBounds(0,bar+46,w,th);foot.SetBounds(0,h-31,w,31);status.SetBounds(14,0,w-347,31);format.SetBounds(w-323,0,309,31);progress.SetBounds(w-325,9,222,13);controls["cancel"].Left=w-90;
+            inspector.SetBounds(w-right,top,right,mid);toolbar.SetBounds(0,bar,w,toolbarHeight);controls["minus"].Left=w-145;controls["fit"].Left=w-104;controls["plus"].Left=w-51;
+            foreach(var id in new[]{"minus","fit","plus"})controls[id].Top=toolbarHeight==84?45:7;
+            timeline.SetBounds(0,bar+toolbarHeight,w,th);foot.SetBounds(0,h-31,w,31);status.SetBounds(14,0,w-347,31);format.SetBounds(w-323,0,309,31);progress.SetBounds(w-325,9,222,13);controls["cancel"].Left=w-90;
         }
         void DrawClip(object sender,DrawItemEventArgs e){
             if(e.Index<0 || e.Index>=clips.Count)return;var c=clips[e.Index];bool active=c.Id==selected;
@@ -144,12 +149,15 @@ namespace DesignThrone {
         protected override bool ProcessCmdKey(ref Message msg,Keys key){
             if(Busy){if(key==Keys.Escape)work.Cancel();return base.ProcessCmdKey(ref msg,key);}
             Control active=ActiveControl;while(active is ContainerControl && ((ContainerControl)active).ActiveControl!=null)active=((ContainerControl)active).ActiveControl;
+            string global=key==(Keys.Control|Keys.T)?"effects":key==(Keys.Control|Keys.K)?"cuts":key==Keys.F1?"help":null;
+            if(global!=null){if(controls[global].Enabled)controls[global].PerformClick();return true;}
             if(active is TextBoxBase || active is UpDownBase || active is ComboBox)return base.ProcessCmdKey(ref msg,key);
             string id=null;
             switch(key){
                 case Keys.Control|Keys.N:id="new";break;case Keys.Control|Keys.O:id="open";break;case Keys.Control|Keys.S:id="save";break;case Keys.Control|Keys.Shift|Keys.S:id="saveAs";break;
                 case Keys.Control|Keys.I:id="add";break;case Keys.Control|Keys.E:id="export";break;case Keys.Control|Keys.Z:id="undo";break;case Keys.Control|Keys.Y:case Keys.Control|Keys.Shift|Keys.Z:id="redo";break;
                 case Keys.Space:id="play";break;case Keys.S:id="split";break;case Keys.Delete:id="delete";break;case Keys.Control|Keys.D:id="copy";break;case Keys.I:id="in";break;case Keys.O:id="out";break;
+                case Keys.Control|Keys.T:id="effects";break;case Keys.Control|Keys.K:id="cuts";break;
                 case Keys.Alt|Keys.Left:id="earlier";break;case Keys.Alt|Keys.Right:id="later";break;case Keys.Left:id="prev";break;case Keys.Right:id="next";break;
                 case Keys.Control|Keys.D1:SetTheme(0);return true;case Keys.Control|Keys.D2:SetTheme(1);return true;case Keys.Control|Keys.D3:SetTheme(2);return true;case Keys.Home:Seek(0);return true;case Keys.End:Seek(engine.Duration);return true;case Keys.F1:id="help";break;
             }

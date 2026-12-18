@@ -51,6 +51,13 @@ namespace DesignThrone
                         Duration = c.Duration, SourceIn = c.SourceIn, SourceOut = c.SourceOut,
                         Speed = c.Speed, Source = source.Copy(), Style = style });
                 }
+                // Each incoming transition needs only its immediate neighbor.
+                // Independent copies avoid an O(n) recursive Previous chain.
+                for (int i = 1; i < result.Count; i++)
+                {
+                    var previous = result[i - 1].Copy(); previous.Previous = null;
+                    result[i].Previous = previous;
+                }
                 return result;
             }
         }
@@ -78,9 +85,13 @@ namespace DesignThrone
 
         public void Configure(ulong id, ClipStyle style, double speed)
         {
-            Find(id); ValidateStyle(style);
+            var clip = Find(id); ValidateStyle(style);
             int numerator, denominator; SpeedFraction(speed, out numerator, out denominator);
-            string payload = Encode(style.Copy());
+            // Sticker times address the old local timeline, not source seconds.
+            // Retiming keeps them attached to the same source content.
+            double ratio = clip.Speed / speed;
+            var adjusted = CropStyle(style, 0, clip.Duration, ratio);
+            string payload = Encode(adjusted);
             Check(Native.vxe_configure_clip(handle, id, numerator, denominator, Bytes(payload)), "Configure clip");
         }
 
@@ -92,8 +103,10 @@ namespace DesignThrone
 
         public void TrimStart(ulong id, double delta)
         {
-            Find(id); Seconds(delta, "delta");
-            Check(Native.vxe_trim_start(handle, id, delta, 1), "Trim clip start");
+            var clip = Find(id); Seconds(delta, "delta");
+            double effective = Math.Max(delta, -clip.SourceIn / clip.Speed);
+            var style = CropStyle(clip.Style, effective, clip.Duration);
+            Check(Native.vxe_trim_styled(handle, id, delta, 1, Bytes(Encode(style))), "Trim clip start");
         }
 
         public void TrimEnd(ulong id, double delta)
@@ -101,13 +114,38 @@ namespace DesignThrone
             var clip = Find(id); Seconds(delta, "delta");
             if (!clip.Source.IsImage && clip.SourceOut + delta * clip.Speed > clip.Source.Duration + 0.000000001)
                 throw new ArgumentOutOfRangeException("delta", "The trim would extend beyond the source media.");
-            Check(Native.vxe_trim_end(handle, id, delta, 1), "Trim clip end");
+            var style = CropStyle(clip.Style, 0, clip.Duration + delta);
+            Check(Native.vxe_trim_styled(handle, id, delta, 0, Bytes(Encode(style))), "Trim clip end");
         }
 
         public ulong Split(ulong id, double globalTime)
         {
-            Find(id); Seconds(globalTime, "globalTime"); GuardAllocation();
-            ulong result; Check(Native.vxe_split(handle, id, globalTime, out result), "Split clip"); return result;
+            var clip = Find(id); Seconds(globalTime, "globalTime"); GuardAllocation();
+            double local = globalTime - clip.Start;
+            var left = CropStyle(clip.Style, 0, local);
+            var right = CropStyle(clip.Style, local, clip.Duration); right.Transition = "Cut";
+            ulong result;
+            Check(Native.vxe_split_styled(handle, id, globalTime, Bytes(Encode(left)),
+                Bytes(Encode(right)), out result), "Split clip"); return result;
+        }
+
+        // Absolute timeline seconds; this v1.1 operation requires at least one
+        // project frame on BOTH retained sides, and never crosses another clip.
+        // Left retains id/incoming transition; returned id selects the right.
+        public ulong CutRange(ulong id, double from, double to)
+        {
+            var clip = Find(id); Seconds(from, "from"); Seconds(to, "to");
+            double frame = 1.0 / Options.Fps;
+            if (to <= from || from < clip.Start + frame - 0.000000001 ||
+                to > clip.End - frame + 0.000000001)
+                throw new ArgumentOutOfRangeException("from", "Cut a range inside one clip, leaving at least one frame on each side.");
+            GuardAllocation();
+            var left = CropStyle(clip.Style, 0, from - clip.Start);
+            var right = CropStyle(clip.Style, to - clip.Start, clip.Duration); right.Transition = "Cut";
+            ulong result;
+            Check(Native.vxe_cut_range(handle, id, from, to, frame, Bytes(Encode(left)),
+                Bytes(Encode(right)), out result), "Cut range");
+            return result;
         }
         public ulong Duplicate(ulong id)
         {
@@ -275,6 +313,21 @@ namespace DesignThrone
             if (index < 0) throw new ArgumentOutOfRangeException("speed", "Supported speeds: 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4.");
             numerator = nums[index]; denominator = dens[index];
         }
+        private static ClipStyle CropStyle(ClipStyle source, double from, double to, double ratio = 1)
+        {
+            var copy = source.Copy(); copy.Stickers.Clear();
+            foreach (var sticker in source.Stickers)
+            {
+                double start = Math.Max(sticker.Start, from), end = Math.Min(sticker.End, to);
+                if (end <= start) continue;
+                var retained = sticker.Copy();
+                retained.Start = Math.Max(0, (start - from) * ratio);
+                retained.End = Math.Max(retained.Start, (end - from) * ratio);
+                copy.Stickers.Add(retained);
+            }
+            ValidateStyle(copy);
+            return copy;
+        }
         private static Asset ValidateAsset(Asset source, bool requireFile)
         {
             if (source == null) throw new ArgumentNullException("source");
@@ -359,6 +412,27 @@ namespace DesignThrone
             {
                 string json = Utf8.GetString(Convert.FromBase64String(encoded));
                 object data = Json().DeserializeObject(json); RequireProperties<T>(data);
+                if (typeof(T) == typeof(ClipStyle))
+                {
+                    object stickers;
+                    var fields = (Dictionary<string, object>)data;
+                    var list = new List<Sticker>();
+                    if (fields.TryGetValue("Stickers", out stickers))
+                    {
+                        var items = stickers as object[];
+                        if (items == null || items.Length > 8) throw new InvalidDataException("Invalid sticker list.");
+                        foreach (var item in items)
+                        {
+                            RequireProperties<Sticker>(item);
+                            list.Add(Json().ConvertToType<Sticker>(item));
+                        }
+                    }
+                    // Mono's ConvertToType cannot assign object[] to List<T>.
+                    // Decode each validated sticker independently on all runtimes.
+                    var scalarFields = new Dictionary<string, object>(fields); scalarFields.Remove("Stickers");
+                    var style = Json().ConvertToType<ClipStyle>(scalarFields); style.Stickers = list;
+                    return (T)(object)style;
+                }
                 return Json().ConvertToType<T>(data);
             }
             catch (Exception ex) { throw new InvalidDataException("Invalid " + typeof(T).Name + " settings: " + ex.Message, ex); }
@@ -370,6 +444,10 @@ namespace DesignThrone
             foreach (var property in typeof(T).GetProperties())
             {
                 if (!property.CanWrite) continue;
+                // v1.0 projects predate these fields. Missing means model
+                // defaults; explicitly null or malformed values still fail.
+                if (typeof(T) == typeof(ClipStyle) && !fields.ContainsKey(property.Name) &&
+                    (property.Name == "Transition" || property.Name == "TransitionSeconds" || property.Name == "Stickers")) continue;
                 if (!fields.ContainsKey(property.Name) || fields[property.Name] == null)
                     throw new InvalidDataException("Missing setting: " + property.Name);
                 object value = fields[property.Name]; Type type = property.PropertyType;
@@ -427,6 +505,9 @@ namespace DesignThrone
             [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int vxe_trim_start(ProjectHandle project, ulong id, double delta, int ripple);
             [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int vxe_trim_end(ProjectHandle project, ulong id, double delta, int ripple);
             [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int vxe_split(ProjectHandle project, ulong id, double at, out ulong result);
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int vxe_trim_styled(ProjectHandle project, ulong id, double delta, int start, byte[] settings);
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int vxe_split_styled(ProjectHandle project, ulong id, double at, byte[] left, byte[] right, out ulong result);
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int vxe_cut_range(ProjectHandle project, ulong id, double from, double to, double frameSeconds, byte[] left, byte[] right, out ulong result);
             [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int vxe_remove(ProjectHandle project, ulong id, int ripple);
             [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int vxe_configure_clip(ProjectHandle project, ulong id, int numerator, int denominator, byte[] settings);
             [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr vxe_clip_settings(ProjectHandle project, ulong id);

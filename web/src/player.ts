@@ -1,4 +1,5 @@
-import { dimensions, locate, total, type Asset, type Clip, type Project } from './model'
+import { dimensions, duration, locate, total, stickerUrl, type Asset, type Clip, type Project } from './model'
+import { compositeTransition, incomingTransition, stickerBox, visibleStickers } from './composite'
 
 const finite = (value: number, fallback = 0) => Number.isFinite(value) ? value : fallback
 const bound = (value: number, low: number, high: number) => Math.min(high, Math.max(low, finite(value, low)))
@@ -90,6 +91,10 @@ class Engine {
   private active?: Resource
   private activeClip = ''
   private music?: Resource
+  private stickers = new Map<string, Promise<HTMLImageElement>>()
+  private stickerImages = new Set<HTMLImageElement>()
+  private incoming?: HTMLCanvasElement
+  private frozen?: { key: string; canvas: HTMLCanvasElement }
 
   constructor(private canvas: HTMLCanvasElement, private fullSize = false) {
     const context = canvas.getContext('2d')
@@ -111,8 +116,9 @@ class Engine {
     if (this.canvas.height !== height) this.canvas.height = height
   }
 
-  private resource(asset: Asset): Promise<Resource> {
-    const key = `${asset.id}:${asset.kind}:${asset.url}`
+  private resource(asset: Asset, freeze = ''): Promise<Resource> {
+    // A freeze decoder is never connected to WebAudio or played, even for reused sources.
+    const key = `${freeze ? `freeze:${freeze}` : 'live'}:${asset.id}:${asset.kind}:${asset.url}`
     const existing = this.resources.get(key)
     if (existing) return existing
     const promise = (async () => {
@@ -174,10 +180,82 @@ class Engine {
     return this.destination
   }
 
+  private sticker(kind: string): Promise<HTMLImageElement> {
+    const url = stickerUrl(kind)
+    const existing = this.stickers.get(url)
+    if (existing) return existing
+    const promise = (async () => {
+      const image = new Image()
+      this.stickerImages.add(image)
+      const ready = waitFor(image, 'load', this.lifetime.signal)
+      image.src = url
+      await ready
+      if (!image.naturalWidth) throw new Error(`Empty sticker: ${kind}`)
+      return image
+    })()
+    this.stickers.set(url, promise)
+    void promise.catch(() => this.stickers.delete(url))
+    return promise
+  }
+
+  private async clipStickers(clip: Clip, local: number, signal: AbortSignal) {
+    return cancellable(Promise.all(visibleStickers(clip, local).map(async sticker => ({ sticker, image: await this.sticker(sticker.kind) }))), signal)
+  }
+
+  private finalLocal(clip: Clip, p: Project) {
+    const length = duration(clip)
+    return Math.max(0, length - Math.min(1 / p.fps, length / 2))
+  }
+
   async preload(p: Project, signal: AbortSignal) {
     const ids = new Set(p.clips.map(c => c.assetId))
     if (p.musicId) ids.add(p.musicId)
-    await cancellable(Promise.all(p.assets.filter(a => ids.has(a.id)).map(a => this.resource(a))), signal)
+    const jobs: Promise<unknown>[] = p.assets.filter(a => ids.has(a.id)).map(a => this.resource(a))
+    for (const [index, clip] of p.clips.entries()) {
+      for (const sticker of Array.isArray(clip.stickers) ? clip.stickers.slice(0, 8) : []) {
+        if (sticker && typeof sticker.kind === 'string') jobs.push(this.sticker(sticker.kind))
+      }
+      if (incomingTransition(clip, index, 0)) {
+        const previous = p.clips[index - 1]
+        const asset = p.assets.find(a => a.id === previous.assetId && a.kind !== 'audio')
+        if (asset) jobs.push((async () => {
+          const resource = await cancellable(this.resource(asset, `${index - 1}:${previous.id}`), signal)
+          if (resource.media) await this.position(resource.media, previous.start + this.finalLocal(previous, p) * previous.speed, signal)
+        })())
+      }
+    }
+    await cancellable(Promise.all(jobs), signal)
+  }
+
+  private layer(existing?: HTMLCanvasElement) {
+    const canvas = existing ?? document.createElement('canvas')
+    if (canvas.width !== this.canvas.width) canvas.width = this.canvas.width
+    if (canvas.height !== this.canvas.height) canvas.height = this.canvas.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Canvas compositing is not available')
+    return { canvas, ctx }
+  }
+
+  private async outgoing(p: Project, index: number, signal: AbortSignal) {
+    const clip = p.clips[index - 1]
+    const asset = p.assets.find(a => a.id === clip.assetId && a.kind !== 'audio')
+    const key = JSON.stringify([index, clip, asset?.url, this.canvas.width, this.canvas.height, p.fps])
+    if (this.frozen?.key === key) return this.frozen.canvas
+    const local = this.finalLocal(clip, p)
+    const [resource, stickers] = await Promise.all([
+      asset ? cancellable(this.resource(asset, `${index - 1}:${clip.id}`), signal) : Promise.resolve(undefined),
+      this.clipStickers(clip, local, signal),
+    ])
+    if (resource?.media) {
+      resource.media.pause()
+      resource.media.muted = true
+      await this.position(resource.media, clip.start + local * clip.speed, signal)
+    }
+    check(signal)
+    const layer = this.layer()
+    this.drawClip(layer.ctx, clip, local, resource, stickers)
+    this.frozen = { key, canvas: layer.canvas }
+    return layer.canvas
   }
 
   private async position(media: HTMLMediaElement, time: number, signal: AbortSignal) {
@@ -200,10 +278,19 @@ class Engine {
     if (!found) { this.paint(p, t); return }
     const { clip, local } = found
     const asset = p.assets.find(a => a.id === clip.assetId && a.kind !== 'audio')
-    let resource: Resource | undefined
-    if (asset) resource = await cancellable(this.resource(asset), signal)
-    check(signal)
     const clipKey = `${found.index}:${clip.id}`
+    if (this.activeClip !== clipKey) {
+      // End the predecessor's audio at the boundary, before awaiting any visual resource.
+      this.active?.media?.pause()
+      if (this.active?.gain) this.active.gain.gain.value = 0
+    }
+    const transition = incomingTransition(clip, found.index, local)
+    const [resource, stickers, outgoing] = await Promise.all([
+      asset ? cancellable(this.resource(asset), signal) : Promise.resolve(undefined),
+      this.clipStickers(clip, local, signal),
+      transition ? this.outgoing(p, found.index, signal) : Promise.resolve(undefined),
+    ])
+    check(signal)
     if (this.active !== resource || this.activeClip !== clipKey) {
       this.active?.media?.pause()
       if (this.active?.gain) this.active.gain.gain.value = 0
@@ -227,18 +314,34 @@ class Engine {
     check(signal)
     if (resource?.gain) resource.gain.gain.value = bound(clip.volume, 0, 2) * envelope(local, (clip.end - clip.start) / clip.speed, clip.audioIn, clip.audioOut)
     if (this.music?.gain) this.music.gain.gain.value = bound(p.musicVolume, 0, 1) * envelope(t, total(p), p.musicIn, p.musicOut)
-    this.paint(p, t, clip, local, resource)
+    this.incoming = this.layer(this.incoming).canvas
+    this.drawClip(this.incoming.getContext('2d')!, clip, local, resource, stickers)
+    compositeTransition(this.ctx, this.incoming, outgoing, this.canvas.width, this.canvas.height, transition)
+    this.captions(p, t)
   }
 
-  private paint(p: Project, t: number, clip?: Clip, local = 0, resource?: Resource) {
-    const ctx = this.ctx, w = this.canvas.width, h = this.canvas.height
+  private paint(p: Project, t: number) {
+    const ctx = this.ctx
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.globalAlpha = 1
     ctx.filter = 'none'
     ctx.fillStyle = '#000'
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height)
+    ctx.restore()
+    this.captions(p, t)
+  }
+
+  private drawClip(ctx: CanvasRenderingContext2D, clip: Clip, local: number, resource: Resource | undefined,
+    stickers: Awaited<ReturnType<Engine['clipStickers']>>) {
+    const w = ctx.canvas.width, h = ctx.canvas.height
+    ctx.save()
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.globalAlpha = 1
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.filter = 'none'
+    ctx.fillStyle = '#000'
     ctx.fillRect(0, 0, w, h)
-    if (clip) {
       const image = resource?.image ?? resource?.media
       const iw = resource?.image?.naturalWidth ?? (resource?.media instanceof HTMLVideoElement ? resource.media.videoWidth : 0)
       const ih = resource?.image?.naturalHeight ?? (resource?.media instanceof HTMLVideoElement ? resource.media.videoHeight : 0)
@@ -258,16 +361,26 @@ class Engine {
       }
       if (clip.title?.trim()) {
         const y = clip.titlePosition === 'Top' ? h * .14 : clip.titlePosition === 'Center' ? h * .5 : h * .8
-        this.text(clip.title, y, Math.max(14, h * .055), false)
+        this.text(ctx, clip.title, y, Math.max(14, h * .055), false)
       }
+    for (const { sticker, image } of stickers) {
+      const box = stickerBox(sticker, w, h)
+      ctx.save()
+      ctx.filter = 'none'
+      ctx.globalAlpha = box.opacity
+      ctx.drawImage(image, box.x, box.y, box.side, box.side)
+      ctx.restore()
     }
-    const captions = p.captions.filter(c => Number.isFinite(c.start) && Number.isFinite(c.end) && c.start <= t && t < c.end && typeof c.text === 'string').map(c => c.text).join('\n')
-    if (captions) this.text(captions, h * .92, Math.max(12, h * .037), true)
     ctx.restore()
   }
 
-  private text(text: string, y: number, size: number, bottom: boolean) {
-    const ctx = this.ctx, w = this.canvas.width, h = this.canvas.height
+  private captions(p: Project, t: number) {
+    const captions = p.captions.filter(c => Number.isFinite(c.start) && Number.isFinite(c.end) && c.start <= t && t < c.end && typeof c.text === 'string').map(c => c.text).join('\n')
+    if (captions) this.text(this.ctx, captions, this.canvas.height * .92, Math.max(12, this.canvas.height * .037), true)
+  }
+
+  private text(ctx: CanvasRenderingContext2D, text: string, y: number, size: number, bottom: boolean) {
+    const w = ctx.canvas.width, h = ctx.canvas.height
     ctx.save()
     ctx.filter = 'none'
     ctx.globalAlpha = 1
@@ -315,6 +428,9 @@ class Engine {
       let time = bound(from, 0, end)
       if (!end || time >= end) { await this.frame(p, end, false, signal); onTime(end); return }
       await cancellable(this.audioOutput(this.fullSize), signal)
+      check(signal)
+      // Decode overlays and held outgoing frames before starting any timeline audio.
+      await this.preload(p, signal)
       check(signal)
       if (this.master) this.master.gain.value = muted ? 0 : 1
       const musicAsset = p.assets.find(a => a.id === p.musicId && a.kind === 'audio')
@@ -369,6 +485,11 @@ class Engine {
     }
     this.loaded.clear()
     this.resources.clear()
+    for (const image of this.stickerImages) image.src = ''
+    this.stickerImages.clear()
+    this.stickers.clear()
+    this.incoming = undefined
+    this.frozen = undefined
     this.master?.disconnect()
     if (this.audio) void this.audio.close().catch(() => {})
   }

@@ -12,6 +12,7 @@ namespace DesignThrone
         public event Action<ProjectOptions> ApplyProject;
         public event Action PickMusic;
         public event Action EditCaptions;
+        public event Action EditEffects;
 
         private static Color Background=>UI.Back;
         private static Color Surface=>UI.Panel;
@@ -23,6 +24,7 @@ namespace DesignThrone
         private readonly Panel[] scrolls = new Panel[4];
         private readonly Label selection, status, sourceInfo, musicInfo, captionInfo;
         private readonly Button apply, discard;
+        private readonly Label effectsInfo;
         private readonly TextBox title;
         private readonly ComboBox titlePosition, speed, filter, rotation, aspect, resolution, fps;
         private readonly CheckBox mirror, fill;
@@ -81,6 +83,12 @@ namespace DesignThrone
 
             Group(0, "Source / Playback");
             sourceInfo = Note(0, "Select a clip on the timeline to edit it.");
+            Group(0, "TRANSITIONS / STICKERS");
+            effectsInfo = Note(0, "Select a clip to edit effects.");
+            var effects = Button("Transitions & stickers…");
+            effects.Click += delegate { ExternalProjectAction(EditEffects); };
+            Full(0, effects);
+            tips.SetToolTip(effects, "Open the visual effects editor · Ctrl+T. Apply or discard drafts first.");
             speed = Choice(0, "Playback speed", new[] { "0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "3×", "4×" }, false);
             tips.SetToolTip(speed, "Speed changes the length of the clip.");
             Group(0, "TITLE OVERLAY");
@@ -181,6 +189,9 @@ namespace DesignThrone
                 clipDraft = clip == null ? new ClipStyle() : clip.Style.Copy();
                 draftSpeed = clip == null ? 1 : clip.Speed;
                 selection.Text = clip == null ? "No clip selected · Project is editable" : "Clip " + clip.Id + " · " + SafeFile(clip.Source == null ? "" : clip.Source.Path);
+                effectsInfo.Text = clip == null ? "Select a clip to edit effects." :
+                    "Incoming transition: " + (clip.Previous == null ? "None (first clip)" : clip.Style.Transition + (clip.Style.Transition == "Cut" ? "" : " · " + Seconds(clip.Style.TransitionSeconds))) +
+                    "\nTimed stickers: " + clip.Style.Stickers.Count + " / 8 · clip-local seconds";
                 sourceInfo.Text = clip == null ? "Select a clip on the timeline to edit it." :
                     SafeFile(clip.Source == null ? "" : clip.Source.Path) + "\n" +
                     (clip.Source == null ? "Source unavailable" : clip.Source.Width + " × " + clip.Source.Height + " · " + (clip.Source.IsImage ? "Picture" : "Video") + " · " + (clip.Source.HasAudio ? "Audio" : "Silent")) +

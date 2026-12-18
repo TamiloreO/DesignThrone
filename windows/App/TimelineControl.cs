@@ -251,11 +251,26 @@ namespace DesignThrone
             string title = c.Style != null && !string.IsNullOrWhiteSpace(c.Style.Title) ? c.Style.Title :
                 c.Source != null && !string.IsNullOrEmpty(c.Source.Path) ? System.IO.Path.GetFileName(c.Source.Path) : "Video clip";
             int textWidth = Math.Max(0, (int)visibleRight - textLeft - 12);
+            bool transition = c.Previous != null && c.Style.Transition != "Cut";
+            bool stickers = c.Style.Stickers.Count > 0;
+            bool badges = transition || stickers;
+            bool badgeRow = badges && r.Height >= 48;
             int center = (int)(r.Top + r.Height / 2);
-            DrawText(g, title, labelFont, MainText, new Rectangle(textLeft, (int)r.Top + 3, textWidth, Math.Max(16, center - (int)r.Top - 1)));
+            DrawText(g, title, labelFont, MainText, new Rectangle(textLeft, (int)r.Top + 3, textWidth, badgeRow?14:Math.Max(16, center - (int)r.Top - 1)));
             double duration = c.Duration + (trimClip != null && trimClip.Id == c.Id ? (drag == DragMode.TrimStart ? -trimDelta : trimDelta) : 0);
             string detail = duration.ToString("0.00", CultureInfo.InvariantCulture) + " s  ·  " + c.Speed.ToString("0.##", CultureInfo.InvariantCulture) + "×";
-            DrawText(g, detail, smallFont, active ? Mint : Indigo, new Rectangle(textLeft, center - 1, textWidth, Math.Max(16, (int)r.Bottom - center - 3)));
+            if(badges && !badgeRow)detail+=(transition?" · Transition":"")+(stickers?" · Stickers: "+c.Style.Stickers.Count:"");
+            DrawText(g, detail, smallFont, active ? Mint : Indigo, new Rectangle(textLeft, badgeRow?(int)r.Top+17:center-1, textWidth, badgeRow?14:Math.Max(16, (int)r.Bottom - center - 3)));
+            if(transition){
+                float width=(float)Math.Min(r.Width,Math.Max(4,c.Style.TransitionSeconds*pixelsPerSecond));
+                using(var brush=new SolidBrush(Color.FromArgb(70,Indigo)))g.FillRectangle(brush,r.Left,r.Top,width,r.Height);
+                using(var pen=new Pen(Indigo,2))g.DrawLine(pen,r.Left+2,r.Top+4,r.Left+2,r.Bottom-4);
+            }
+            if(badgeRow){
+                string badge=(transition?"Transition: "+c.Style.Transition:"")+(transition && stickers?"  ·  ":"")+(stickers?"Stickers: "+c.Style.Stickers.Count:"");
+                DrawText(g,badge,smallFont,Mint,new Rectangle(textLeft,(int)r.Bottom-17,textWidth,14));
+            }
+            if(stickers && visibleRight-visibleLeft<125)using(var brush=new SolidBrush(Mint))g.FillEllipse(brush,visibleLeft+8,r.Bottom-11,5,5);
             g.Restore(state);
             using (Pen border = new Pen(active ? Mint : UI.Line, active ? 2 : 1))
                 g.DrawRectangle(border, r.X + 1, r.Y + 1, Math.Max(0, r.Width - 2), Math.Max(0, r.Height - 2));
@@ -387,6 +402,7 @@ namespace DesignThrone
             Cursor = mode != DragMode.None ? Cursors.SizeWE : e.X >= Gutter && e.Y < Height - FooterHeight ? Cursors.Hand : Cursors.Default;
             string text = mode != DragMode.None ? "Drag to trim " + (mode == DragMode.TrimStart ? "start" : "end") + " · Escape cancels" :
                 c != null ? "Click to select and seek · drag selected edges to trim" : "";
+            if(c!=null)text+="\nClip "+c.Id+" · Incoming transition: "+(c.Previous==null?"None (first clip)":c.Style.Transition)+"\nTimed stickers: "+c.Style.Stickers.Count+" / 8 · Effects: Ctrl+T · Cuts: Ctrl+K";
             if (text != tooltipText) { tooltipText = text; tip.SetToolTip(this, text); }
         }
         protected override void OnMouseUp(MouseEventArgs e)

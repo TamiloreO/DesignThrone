@@ -7,5 +7,7 @@ export function sample():Project {
   {id:'voice',name:'Countdown.mp3',url:'./media/countdown.mp3',thumb:'',kind:'audio',duration:24.759,width:0,height:0}
  ]
  const clips=files.slice(0,3).map(makeClip);clips[2].fadeOut=.6
+ clips[1].transition='Dissolve';clips[1].transitionSeconds=.7
+ clips[2].transition='Wipe left';clips[2].transitionSeconds=.65
  return {...blank(),name:'Apollo / First light',fps:24,assets:files,clips,musicId:'voice',musicVolume:.8,musicOut:.8}
 }

@@ -37,7 +37,7 @@ namespace DesignThrone
         }
         public static int Main()
         {
-            root = Path.Combine(Path.GetTempPath(), "dt-render-tests-" + Guid.NewGuid().ToString("N"));
+            root = Path.Combine(Path.GetTempPath(), "render11", "dt-render-tests-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             try { Run(); Console.WriteLine("Renderer integration tests passed (" + assertions + " assertions)."); return 0; }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
@@ -145,6 +145,7 @@ namespace DesignThrone
             var many = Enumerable.Range(0, 8).Select(i => { Clip c = Make(image, true, false, .1); c.Start = i * .1; return c; }).ToList();
             Renderer.Export(many, new ProjectOptions { Width = 64, Height = 96, Fps = 30 }, Path.Combine(root, "many.mp4"), 30, "ultrafast", null, CancellationToken.None);
             Assert(Probe(Path.Combine(root, "many.mp4"), "stream=width,height").Contains("height=96"), "Many-clip portrait export succeeds");
+            VisualTests.Run(root, timed, portrait, sound, Assert);
         }
     }
 }

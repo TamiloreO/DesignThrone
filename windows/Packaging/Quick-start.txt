@@ -1,4 +1,4 @@
-DesignThrone 1.0 | Windows x64
+DesignThrone 1.1 | Windows x64
 
 Requires Windows 10 or 11 x64 and Microsoft .NET Framework 4.8 or newer. Use a display with at least 1024 x 720 available logical pixels. This personal build is unsigned. Check the download source and checksum before running it. Do not disable Windows security protections.
 
@@ -11,6 +11,12 @@ YOUR FIRST EDIT
 4. Music adds a single looping background track. Set its volume on Project. Captions accepts UTF-8 SRT or typed cues. Cues use project time, not clip time. Check timings after moving clips. Captions are burned into exports. To save a separate subtitle file, choose Save SRT.
 5. Save your project with Ctrl+S. A .dtproj stores edits and references to the originals, not copies. Keep your source files in place. Relink file replaces all cuts of a missing source with a matching file. Relinks are not undoable. Replace missing background audio using Music. The Windows project format is separate from the iOS and browser editions.
 6. Choose Export MP4 to make a shareable H.264 video with stereo AAC. Use a new name. Leave free space on the system and destination drives for temporary segments and the final file. For slower PCs, try 720p and the Fastest encoder. Esc cancels an active export.
+
+NEW IN VERSION 1.1
+Effects (Ctrl+T): select the incoming clip, then choose Dissolve, Wipe left or right, Slide left, Dip black or Flash white. The outgoing final frame holds over the start of the incoming clip. The soundtrack and timeline length do not move. Select Cut for an immediate change.
+Stickers: use Effects to add up to eight per clip, adjust position, size, opacity and in/out times. Times are relative to the selected clip. For sticker attribution see Third-party.txt.
+Cuts (Ctrl+K): mark the middle section to remove inside one clip. Keep at least one frame on each side. The two remaining parts meet at a hard cut. Undo once to restore the original clip. Review the project-time captions and music after shortening a sequence.
+Save a new copy of your project for 1.1. Older releases may not understand the new settings.
 
 SHORTCUTS
 F1: editing guide. Space: play/pause. Left and Right: step. S: split. I and O: trim in/out. Ctrl+D: duplicate. Alt+Left or Right: reorder. Delete: remove. Ctrl+Z/Y: undo/redo. Ctrl+I: import. Ctrl+N/O/S: new/open/save. Ctrl+Shift+S: save as. Ctrl+E: export. Click the timeline to leave a text field before using shortcuts.

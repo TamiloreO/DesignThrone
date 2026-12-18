@@ -4,6 +4,14 @@
 
 DesignThrone edits video on your device, without an account or watermark. Windows and iOS share a C++20 timeline. The browser edition runs independently and saves projects in the current browser.
 
+## Version 1.1 for Windows and web
+
+Select the second clip or a later one. Open **Effects** (`Ctrl+T`) on Windows or **Transitions** in the web inspector. Choose a hard cut or one of six transitions. The editor holds the previous clip's last frame while the next clip starts, preserving the audio and timeline length.
+
+Add up to eight timed stickers per clip in **Effects** on Windows or **Stickers** on the web. On the web, pause playback to drag a sticker in the preview. To remove a section of a clip, open **Cuts** (`Ctrl+K`) on Windows or **Cut range** (`X`) on the web. One undo restores the section. Music and captions stay at their project times.
+
+The iOS app is unchanged. The public site is deployed separately. Use the local builds below to test the version in this source tree. To run the Windows engine and renderer tests on Linux with g++, Mono, FFmpeg and ffprobe installed, run `bash windows/test-portable.sh` from the repository root.
+
 ## Try the web editor
 
 Press Play on the sample project, then pause and press **S** to split a clip. Choose **Projects → New project** to import your own footage. The theme selector next to Export switches between Mission Control, Rams / Braun and Dark Deco.

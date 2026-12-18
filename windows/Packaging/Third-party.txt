@@ -39,3 +39,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Built-in stickers: Twemoji graphics by Twitter, Inc. and contributors, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Converted from SVG to transparent PNG for local use. Source: https://github.com/jdecked/twemoji/tree/v17.0.3/assets/svg
+When sharing videos containing these stickers, include this credit and the license link in the description or credits.

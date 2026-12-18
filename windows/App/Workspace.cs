@@ -31,6 +31,8 @@ namespace DesignThrone {
             if(Busy)return;
             bool has=Current!=null;int ix=clips.FindIndex(c=>c.Id==selected);
             foreach(string id in new[]{"delete","copy","prev","next","play","export","link"})controls[id].Enabled=has;
+            controls["effects"].Enabled=has;
+            controls["cuts"].Enabled=has && Current.Duration>2.0/options.Fps+1e-7;
             controls["earlier"].Enabled=ix>0;controls["later"].Enabled=has && ix<clips.Count-1;
             controls["undo"].Enabled=engine.CanUndo;controls["redo"].Enabled=engine.CanRedo;
             controls["play"].Text=player.Playing?"Pause":"Play";controls["mute"].Text=player.Muted?"Sound":"Mute";
@@ -73,6 +75,17 @@ namespace DesignThrone {
         void Split(){if(UnderHead!=null){selected=engine.Split(UnderHead.Id,position);RefreshEdit();}}
         void Duplicate(){if(Current!=null){selected=engine.Duplicate(selected);RefreshEdit(true,true);}}
         void MoveClip(int dir){if(Current!=null){engine.Reorder(selected,dir);RefreshEdit(true,true);}}
+        void Effects(){
+            if(Current==null)return;Pause();var clip=Current;
+            using(var dialog=new EffectsDialog(clip,options,position,clips.FindIndex(c=>c.Id==clip.Id)>0))
+                if(dialog.ShowDialog(this)==DialogResult.OK){engine.Configure(clip.Id,dialog.Result,clip.Speed);RefreshEdit();SetStatus("Transitions and stickers applied to clip "+clip.Id+".   Ctrl+Z to undo.");}
+        }
+        void CutRange(){
+            if(Current==null)return;Pause();var clip=Current;
+            if(clip.Duration<=2.0/options.Fps+1e-7)throw new InvalidOperationException("This clip is too short to retain a frame on both sides of a cut.");
+            using(var dialog=new CutDialog(clip,options,position))
+                if(dialog.ShowDialog(this)==DialogResult.OK){selected=engine.CutRange(clip.Id,dialog.From,dialog.To);position=dialog.From;RefreshEdit();SetStatus("Range removed; gap closed. Right remainder selected.   Ctrl+Z restores the entire cut.");}
+        }
         void RemoveClip(){if(Current!=null){position=Current.Start;engine.Delete(selected);RefreshEdit();}}
         void ConfigureProject(ProjectOptions config){engine.ConfigureProject(config);RefreshEdit();}
         bool CanLeaveDraft(){
@@ -198,6 +211,6 @@ namespace DesignThrone {
             try{if(!ConfirmClose()){args.Cancel=true;return;}}catch(Exception e){args.Cancel=true;Problem(e);return;}
             shutting=true;RemoveRecovery();auto.Dispose();player.Dispose();ClearThumbs();thumbnails.Dispose();engine.Dispose();hints.Dispose();
         }
-        void HelpDialog(){Pause();MessageBox.Show(this,"DesignThrone   /   Windows 1.0\n\nImport footage or drop files onto this window. The left list follows the timeline. Drag the highlighted clip edges to trim. Scroll to pan or Ctrl+wheel to zoom.\n\nEdit on the right, then choose Apply changes. Use Project for canvas size, music and frame rate. Captions use project time.\n\nCtrl+1 / 2 / 3: switch workspace theme\nSpace: play or pause     Left / Right: step one frame\nS: split     I / O: trim start or end     Delete: remove\nAlt+Left / Right: move     Ctrl+D: duplicate\nCtrl+Z / Ctrl+Y: undo / redo     Ctrl+E: export MP4\nCtrl+I: import     Ctrl+O: open     Ctrl+S: save\n\nProjects reference the originals. Keep source files in place or use Relink file. Your files are processed locally.","Editing guide",MessageBoxButtons.OK,MessageBoxIcon.Information);}
+        void HelpDialog(){Pause();MessageBox.Show(this,"DesignThrone   /   Windows 1.1\n\nImport footage or drop files onto this window. Select a clip in the list or timeline; drag its highlighted edges to trim. Scroll to pan or Ctrl+wheel to zoom.\n\nEffects / Ctrl+T: choose an incoming transition on the second or later clip, with duration. Add up to 8 timed stickers with the visual picker. Edit center position, size, opacity and clip-local start/end seconds; click the placement guide to position. Apply effects commits one undoable edit.\n\nCuts / Ctrl+K: remove a range from the selected clip and close the gap in one action. Start/end are clip-local seconds; Use playhead fills either value. Keep at least one frame on both sides. Split and Trim remain available.\n\nInspector changes wait for Apply changes. Apply or discard drafts before opening effects/cuts. Project controls canvas, music and frame rate. Captions use project time.\n\nCtrl+1 / 2 / 3: themes    F1: help\nSpace: play/pause    Left / Right: one frame\nS: split    I / O: trim start/end    Delete: remove\nAlt+Left / Right: move    Ctrl+D: duplicate\nCtrl+Z / Ctrl+Y: undo/redo    Ctrl+E: export MP4\nCtrl+I: import    Ctrl+O: open    Ctrl+S: save\nCtrl+Shift+S: save as    Ctrl+N: new project\n\nProjects reference originals. Keep sources in place or use Relink file. Processing is local.","Editing guide",MessageBoxButtons.OK,MessageBoxIcon.Information);}
     }
 }

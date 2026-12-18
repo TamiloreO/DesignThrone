@@ -8,11 +8,11 @@ InstallDir "$LOCALAPPDATA\Programs\DesignThrone"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 16
-BrandingText "DesignThrone 1.0.0"
-VIProductVersion "1.0.0.0"
+BrandingText "DesignThrone 1.1.0"
+VIProductVersion "1.1.0.0"
 VIAddVersionKey /LANG=1033 "ProductName" "DesignThrone"
 VIAddVersionKey /LANG=1033 "FileDescription" "DesignThrone x64 Setup"
-VIAddVersionKey /LANG=1033 "FileVersion" "1.0.0"
+VIAddVersionKey /LANG=1033 "FileVersion" "1.1.0"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright 2026 Oluwatamilore Olufohunsi"
 !define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\DesignThrone"
 !define MUI_ICON "DesignThrone.ico"
@@ -59,7 +59,7 @@ Section "DesignThrone and media tools" MainApp
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\DesignThrone.lnk" "$INSTDIR\DesignThrone.exe"
   WriteRegStr HKCU "${APPKEY}" "DisplayName" "DesignThrone"
-  WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "1.1.0"
   WriteRegStr HKCU "${APPKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${APPKEY}" "DisplayIcon" "$INSTDIR\DesignThrone.exe"
   WriteRegStr HKCU "${APPKEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'

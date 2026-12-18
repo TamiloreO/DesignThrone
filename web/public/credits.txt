@@ -10,3 +10,7 @@ NASA media usage: https://www.nasa.gov/nasa-brand-center/images-and-media/
 
 Design references and two resized NASA WebP files via TamiloreO/style-labs, revision 0ddec06. https://github.com/TamiloreO/style-labs
 Style references: Mission Control, Rams / Braun, Dark Deco. See Style-Labs-LICENSE.txt. Other notices in licenses/.
+
+Stickers: Twemoji graphics by Twitter, Inc. and contributors, converted from SVG to transparent PNG. CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+Source: https://github.com/jdecked/twemoji/tree/v17.0.3/assets/svg
+For videos using the included stickers, include this credit and license link in your description or credits.

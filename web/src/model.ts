@@ -1,5 +1,9 @@
 export type Asset = {id:string; name:string; kind:'video'|'image'|'audio'; url:string; thumb:string; duration:number; width:number; height:number; file?:Blob}
-export type Clip = {id:string; assetId:string; start:number; end:number; speed:number; rotation:number; mirror:boolean; fill:boolean; zoom:number; brightness:number; contrast:number; saturation:number; filter:string; fadeIn:number; fadeOut:number; title:string; titlePosition:'Top'|'Center'|'Bottom'; volume:number; audioIn:number; audioOut:number}
+export const transitions = ['Cut','Dissolve','Wipe left','Wipe right','Slide left','Dip black','Flash white']
+export const stickerNames = ['Rocket','Fire','Heart','Star','Sparkles','Bolt','Party','Crown','Laugh','Cool','Eyes','Clap','Check','Hundred','Camera','Clapper','Headphones','Music','Globe','Moon']
+export const stickerUrl=(kind:string)=>`./stickers/${stickerNames.includes(kind)?kind:'Rocket'}.png`
+export type Sticker = {id:string;kind:string;x:number;y:number;size:number;opacity:number;start:number;end:number}
+export type Clip = {transition?:string;transitionSeconds?:number;stickers?:Sticker[];id:string; assetId:string; start:number; end:number; speed:number; rotation:number; mirror:boolean; fill:boolean; zoom:number; brightness:number; contrast:number; saturation:number; filter:string; fadeIn:number; fadeOut:number; title:string; titlePosition:'Top'|'Center'|'Bottom'; volume:number; audioIn:number; audioOut:number}
 export type Cue = {id:string; start:number; end:number; text:string}
 export type Project = {id:string; name:string; assets:Asset[]; clips:Clip[]; musicId:string; musicVolume:number; musicIn:number; musicOut:number; captions:Cue[]; aspect:string; resolution:number; fps:number}
 export const uid=()=>crypto.randomUUID()

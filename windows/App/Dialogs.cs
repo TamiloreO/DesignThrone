@@ -43,4 +43,34 @@ namespace DesignThrone {
             Add("Apply captions",489,471,131,()=>{Result=Media.CleanSrt(editor.Text);DialogResult=DialogResult.OK;},true);
         }
     }
+    internal sealed class CutDialog:ToolDialog {
+        readonly NumericUpDown from,to;
+        readonly double duration,frame;
+        readonly Label summary;
+        public double From {get;private set;}
+        public double To {get;private set;}
+        public CutDialog(Clip clip,ProjectOptions options,double playhead):base("Cuts / Remove a range",536,356){
+            duration=clip.Duration;frame=1.0/options.Fps;
+            UI.At(this,UI.Label("Remove a range",UI.Mint,15,true),22,13,490,34);
+            UI.At(this,UI.Label("Selected clip "+clip.Id+" · "+System.IO.Path.GetFileName(clip.Source.Path),UI.Text),22,50,490,27);
+            UI.At(this,UI.Label("Enter clip-local seconds. Removes the middle in one action and closes the gap. Both remainders must retain at least one frame.",UI.Dim),22,83,490,55);
+            UI.At(this,UI.Label("Start · sec",UI.Text),22,149,110,28);
+            UI.At(this,UI.Label("End · sec",UI.Text),22,193,110,28);
+            from=UI.At(this,new NumericUpDown {Minimum=0,Maximum=(decimal)duration,Increment=(decimal)frame,DecimalPlaces=6,BackColor=UI.Back,ForeColor=UI.Text,AccessibleName="Cut start in clip-local seconds"},139,149,166,28);
+            to=UI.At(this,new NumericUpDown {Minimum=0,Maximum=(decimal)duration,Increment=(decimal)frame,DecimalPlaces=6,BackColor=UI.Back,ForeColor=UI.Text,AccessibleName="Cut end in clip-local seconds"},139,193,166,28);
+            double head=Math.Max(frame,Math.Min(duration-2*frame,playhead-clip.Start));
+            from.Value=(decimal)head;to.Value=(decimal)Math.Min(duration-frame,head+Math.Min(1,(duration-2*frame)/2));
+            Add("Use playhead",322,146,190,()=>from.Value=(decimal)Math.Max(0,Math.Min(duration,playhead-clip.Start)));
+            Add("Use playhead",322,190,190,()=>to.Value=(decimal)Math.Max(0,Math.Min(duration,playhead-clip.Start)));
+            summary=UI.At(this,UI.Label("",UI.Dim,9),22,239,490,47);
+            from.ValueChanged+=(s,e)=>Summarize();to.ValueChanged+=(s,e)=>Summarize();Summarize();
+            CancelButton=Add("Cancel",282,301,95,()=>DialogResult=DialogResult.Cancel);
+            AcceptButton=Add("Remove range",387,301,125,()=>{
+                ValidateChildren();double a=(double)from.Value,b=(double)to.Value;
+                Check.That(a>=frame-1e-7 && b>a && b<=duration-frame+1e-7,"Choose start < end and leave at least one frame ("+frame.ToString("0.######")+" sec) on each side.");
+                From=clip.Start+a;To=clip.Start+b;DialogResult=DialogResult.OK;
+            },true);
+        }
+        void Summarize(){double a=(double)from.Value,b=(double)to.Value;bool valid=a>=frame-1e-7 && b>a && b<=duration-frame+1e-7;summary.ForeColor=valid?UI.Mint:UI.Coral;summary.Text=valid?"Remove "+(b-a).ToString("0.###")+" sec · keep "+a.ToString("0.###")+" sec left / "+(duration-b).ToString("0.###")+" sec right.\nUndo restores the entire cut in one step.":"Leave one frame on both sides; end must be later than start.";}
+    }
 }

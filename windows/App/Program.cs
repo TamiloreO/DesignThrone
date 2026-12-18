@@ -5,8 +5,8 @@ using System.Windows.Forms;
 [assembly:AssemblyTitle("DesignThrone")]
 [assembly:AssemblyProduct("DesignThrone")]
 [assembly:AssemblyDescription("Offline video editor for Windows")]
-[assembly:AssemblyVersion("1.0.0.0")]
-[assembly:AssemblyFileVersion("1.0.0.0")]
+[assembly:AssemblyVersion("1.1.0.0")]
+[assembly:AssemblyFileVersion("1.1.0.0")]
 namespace DesignThrone {
     internal static class Program {
         [STAThread] static void Main(string[] args){

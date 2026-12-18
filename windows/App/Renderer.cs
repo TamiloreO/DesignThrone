@@ -48,13 +48,18 @@ namespace DesignThrone
                     Clip c = clips[i];
                     PrepareText(work, c, options);
                     var args = Inputs(c, options, 0, true, true, token);
-                    string graph = VideoGraph(c, options, 0, options.Width, options.Height, options.Fps) + ";" + AudioGraph(c, options, 0);
+                    var effects = new RenderEffects(c, options, 0, options.Width, options.Height, work, args, token);
+                    string graph = VideoGraph(c, options, 0, options.Width, options.Height, options.Fps, effects) + ";" + AudioGraph(c, options, 0);
                     args.AddRange(new[] { "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-t", N(c.Duration), "-c:v", "libx264", "-crf", crf.ToString(Inv), "-preset", preset, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-threads", "2", "-progress", "pipe:1", "-nostats" });
                     string name = "part" + i.ToString("D6", Inv) + ".mp4";
                     args.Add(name);
                     double baseDone = done;
                     ProcessTools.Run("ffmpeg", args, work, token, s => ReadProgress(s, t => { if (progress != null) progress(Math.Min(.9, .9 * (baseDone + Math.Min(t, c.Duration)) / total)); }));
                     entries.Add("file '" + name + "'");
+                    // AAC priming packets have negative timestamps. The concat
+                    // demuxer's default start_time would shift every visual boundary.
+                    entries.Add("inpoint 0");
+                    entries.Add("duration " + N(c.Duration));
                     done += c.Duration;
                 }
                 File.WriteAllLines(Path.Combine(work, "concat.txt"), entries, new UTF8Encoding(false));
@@ -82,7 +87,8 @@ namespace DesignThrone
                 // the last frame timestamp but still inside the clip's source range.
                 double decodeStart = clip.Source.IsImage ? local : Math.Max(0, local - .25 / clip.Speed);
                 var args = Inputs(clip, options, decodeStart, false, false, token);
-                args.AddRange(new[] { "-filter_complex", VideoGraph(clip, options, decodeStart, width, height, 0), "-map", "[v]" });
+                var effects = new RenderEffects(clip, options, decodeStart, width, height, work, args, token, local);
+                args.AddRange(new[] { "-filter_complex", VideoGraph(clip, options, decodeStart, width, height, 0, effects), "-map", "[v]" });
                 if (clip.Source.IsImage) args.AddRange(new[] { "-frames:v", "1" });
                 else args.AddRange(new[] { "-t", N(Math.Max(.000001, local - decodeStart + .000001)) });
                 args.AddRange(new[] { "-an", "-pix_fmt", "bgr24", "-threads", "1", "-f", "rawvideo", "pipe:1" });
@@ -113,7 +119,8 @@ namespace DesignThrone
             {
                 PrepareText(work, clip, options);
                 var args = Inputs(clip, options, local, false, false, token);
-                args.AddRange(new[] { "-filter_complex", VideoGraph(clip, options, local, width, height, fps), "-map", "[v]", "-t", N(clip.Duration - local), "-an", "-pix_fmt", "bgr24", "-threads", "1", "-f", "rawvideo", "pipe:1" });
+                var effects = new RenderEffects(clip, options, local, width, height, work, args, token);
+                args.AddRange(new[] { "-filter_complex", VideoGraph(clip, options, local, width, height, fps, effects), "-map", "[v]", "-t", N(clip.Duration - local), "-an", "-pix_fmt", "bgr24", "-threads", "1", "-f", "rawvideo", "pipe:1" });
                 ProcessTools.Run("ffmpeg", args, work, token, s => { byte[] data = new byte[checked(width * height * 3)]; while (ReadFrame(s, data, token)) { token.ThrowIfCancellationRequested(); frame(BitmapFrom(data, width, height)); } });
             }
             finally { DeleteDirectory(work); }
@@ -172,10 +179,10 @@ namespace DesignThrone
             return a;
         }
 
-        static string VideoGraph(Clip c, ProjectOptions o, double local, int w, int h, int fps)
+        static string VideoGraph(Clip c, ProjectOptions o, double local, int w, int h, int fps, RenderEffects effects)
         {
             ClipStyle s = c.Style ?? new ClipStyle();
-            var f = new List<string> { "[0:v]setpts=(PTS-STARTPTS)/" + N(c.Source.IsImage ? 1 : c.Speed) + "+" + N(local) + "/TB" };
+            var f = new List<string> { "[0:v]settb=AVTB", "setpts=(PTS-STARTPTS)/" + N(c.Source.IsImage ? 1 : c.Speed) + "+round(" + N(local) + "/TB)" };
             if (s.Rotation == 90) f.Add("transpose=1");
             else if (s.Rotation == 180) { f.Add("hflip"); f.Add("vflip"); }
             else if (s.Rotation == 270) f.Add("transpose=2");
@@ -206,9 +213,9 @@ namespace DesignThrone
             if (!string.IsNullOrWhiteSpace(o.Srt)) { f.Add("setpts=PTS+" + N(c.Start) + "/TB"); f.Add("subtitles=captions.srt"); f.Add("setpts=PTS-" + N(c.Start) + "/TB"); }
             if (s.FadeIn > 0) f.Add("fade=t=in:st=0:d=" + N(s.FadeIn));
             if (s.FadeOut > 0) f.Add("fade=t=out:st=" + N(Math.Max(0, c.Duration - s.FadeOut)) + ":d=" + N(s.FadeOut));
-            f.Add("setpts=PTS-STARTPTS");
-            if (fps > 0) f.Add("fps=" + fps.ToString(Inv));
-            return string.Join(",", f) + "[v]";
+            // Keep clip-relative timestamps through effects, including seeks. Only
+            // reset for the output clock after stickers and transitions have evaluated.
+            return effects.Graph(string.Join(",", f), fps);
         }
 
         static string AudioGraph(Clip c, ProjectOptions o, double local)

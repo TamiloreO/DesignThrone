@@ -58,8 +58,8 @@ Once compilation finishes, installer compression and portable ZIP compression ru
 
 ```text
 OUTPUT_DIRECTORY/
-  DesignThrone-1.0.0-Setup-x64.exe
-  DesignThrone-1.0.0-Portable-x64.zip
+  DesignThrone-1.1.0-Setup-x64.exe
+  DesignThrone-1.1.0-Portable-x64.zip
   staging/
     DesignThrone.exe
     DesignThrone.exe.config

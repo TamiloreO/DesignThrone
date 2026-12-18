@@ -78,8 +78,8 @@ mcs -sdk:4.8 -langversion:7.2 -optimize+ -platform:x64 -target:winexe \
 # Both jobs read an immutable payload. Hard links avoid copying the large media binaries.
 mkdir "$work/portable"
 cp -al -- "$stage" "$work/portable/DesignThrone"
-setup=DesignThrone-1.0.0-Setup-x64.exe
-portable=DesignThrone-1.0.0-Portable-x64.zip
+setup=DesignThrone-1.1.0-Setup-x64.exe
+portable=DesignThrone-1.1.0-Portable-x64.zip
 printf 'Compressing installer and portable ZIP in parallel...\n'
 makensis "-DPAYLOAD=$stage" "-DOUTPUT=$work/$setup" Packaging/Installer.nsi &
 installer_pid=$!

@@ -1,24 +1,28 @@
 import {useState,type CSSProperties} from 'react'
+import {Effects,type EffectProps} from './Effects'
+import {retime} from './edits'
 import {SlidersHorizontal,RotateCw,FlipHorizontal,RotateCcw,Plus,Trash2,Upload,Download,Music2} from 'lucide-react'
 import {duration,makeClip,total,uid,type Project,type Clip,type Cue} from './model'
 import {parseSrt,toSrt} from './media'
 export function Range({label,value,set,min=0,max=2,step=.01,unit='%'}:{label:string;value:number;set:(v:number)=>void;min?:number;max?:number;step?:number;unit?:string}){
- return <label className="range"><span>{label}</span><output>{unit==='%'?Math.round(value*100):+value.toFixed(2)}{unit}</output><input type="range" min={min} max={max} step={step} aria-label={label} value={value} style={{'--level':`${100*(value-min)/(max-min)}%`} as CSSProperties} onChange={e=>set(+e.target.value)}/></label>
+ return <label className="range"><span>{label}</span><output>{unit==='%'?Math.round(value*100):+value.toFixed(2)}{unit}</output><input type="range" min={min} max={max} step={step} aria-label={label} value={value} style={{'--level':`${100*(value-min)/Math.max(.000001,max-min)}%`} as CSSProperties} onChange={e=>set(+e.target.value)}/></label>
 }
 export function Choice({label,options,value,set}:{label:string;options:(string|number)[];value:string|number;set:(s:string)=>void}){return <label className="field">{label}<select value={value} onChange={e=>set(e.target.value)}>{options.map(v=><option key={v}>{v}</option>)}</select></label>}
 export function download(blob:Blob,name:string){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
-type Props={p:Project;c?:Clip;t:number;patch:(d:Partial<Project>,tag?:string)=>void;tab:string;setTab:(s:string)=>void;music:()=>void;notify:(s:string)=>void;seek:(t:number)=>void}
-export default function Inspector({p,c,t,patch,tab,setTab,music,notify,seek}:Props){
+type Props=EffectProps & {p:Project;c?:Clip;t:number;patch:(d:Partial<Project>,tag?:string)=>void;tab:string;setTab:(s:string)=>void;music:()=>void;notify:(s:string)=>void;seek:(t:number)=>void}
+export default function Inspector({p,c,t,patch,tab,setTab,music,notify,seek,...fx}:Props){
  const a=p.assets.find(a=>a.id===c?.assetId),song=p.assets.find(a=>a.id===p.musicId),len=total(p)
  const [draft,setDraft]=useState<Cue|null>(null)
- const apply=(d:Partial<Clip>,group=true)=>{if(c)patch({clips:p.clips.map(x=>x.id===c.id?{...c,...d}:x)},group?c.id+Object.keys(d)[0]:undefined)}
+ const apply=(d:Partial<Clip>,group=true)=>{if(c)patch({clips:p.clips.map(x=>x.id===c.id?retime(c,{...c,...d}):x)},group?c.id+Object.keys(d)[0]:undefined)}
  function addCue(){if(!draft||!draft.text.trim()||!(draft.end>draft.start&&draft.start>=0&&draft.end<=len+.001)){notify('Enter text and valid times inside the project.');return}
  const other=p.captions.filter(q=>q.id!==draft.id);if(other.some(q=>q.start<draft.end&&q.end>draft.start)){notify('The caption overlaps another cue.');return}
  patch({captions:[...other,draft].sort((a,b)=>a.start-b.start)});setDraft(null);seek(draft.start)}
- return <aside className="inspector pane"><div className="heading"><h2><SlidersHorizontal/>Inspector</h2>{c&&a&&<button title="Reset clip effects and speed" onClick={()=>{const reset=makeClip(a);apply({...reset,id:c.id,start:c.start,end:c.end},false)}}><RotateCcw/></button>}</div>
+ return <aside className="inspector pane"><div className="heading"><h2><SlidersHorizontal/>Inspector</h2>{c&&a&&<button title="Reset clip effects and speed" onClick={()=>{const reset=makeClip(a);apply({...reset,id:c.id,start:c.start,end:c.end,stickers:[],transition:'Cut',transitionSeconds:.5},false)}}><RotateCcw/></button>}</div>
  <div className="tabs">{['Clip','Color','Audio','Text'].map(s=><button key={s} aria-pressed={tab===s} onClick={()=>setTab(s)}>{s}</button>)}</div>
- <div className="properties" key={tab}>
+ <div className="fx-tabs">{['Transitions','Stickers','Cut range'].map(s=><button key={s} disabled={!c} aria-pressed={tab===s} onClick={()=>setTab(s)}>{s}</button>)}</div>
+ <div className="properties" key={tab+(c?.id||'')}>
  {c&&a?<><div className="clipname"><span>{a.name}</span><code>{duration(c).toFixed(2)}s</code></div>
+ {['Transitions','Stickers','Cut range'].includes(tab)&&<Effects {...fx} {...{p,c,t,tab,seek,notify}}/>}
  {tab==='Clip'&&<><h3>Transform</h3><div className="row modes"><div className="seg">{['Fit','Fill'].map((v,i)=><button key={v} aria-pressed={+c.fill===i} onClick={()=>apply({fill:!!i},false)}>{v}</button>)}</div><button className="key" title="Rotate 90°" onClick={()=>apply({rotation:(c.rotation+90)%360},false)}><RotateCw/>{c.rotation}°</button><button className="key" aria-pressed={c.mirror} title="Mirror horizontally" onClick={()=>apply({mirror:!c.mirror},false)}><FlipHorizontal/></button></div>
  <Range label="Scale" value={c.zoom} min={.25} max={3} set={zoom=>apply({zoom})}/>
  <h3>Timing</h3>{a.kind==='image'?<label className="field">Duration (s)<input type="number" min="0.1" max="3600" step="0.1" value={+duration(c).toFixed(3)} onChange={e=>{const v=+e.target.value;if(v>=.1&&v<=3600)apply({end:c.start+v*c.speed})}}/></label>:<Choice label="Speed" options={['0.25×','0.5×','0.75×','1×','1.25×','1.5×','2×','3×','4×']} value={c.speed+'×'} set={s=>apply({speed:parseFloat(s)},false)}/>}

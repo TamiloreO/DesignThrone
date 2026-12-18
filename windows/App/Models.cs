@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Collections.Generic;
 
 namespace DesignThrone {
     internal static class Check {
@@ -35,9 +36,29 @@ namespace DesignThrone {
         public double End {get { return Start+Duration; }}
         public Asset Source {get;set;}
         public ClipStyle Style {get;set;} = new ClipStyle();
+        public Clip Previous {get;set;}
         public Clip Copy() { var c=(Clip)MemberwiseClone(); c.Style=Style.Copy(); c.Source=Source.Copy(); return c; }
     }
+    internal sealed class Sticker {
+        public string Kind {get;set;} = "Rocket";
+        public double X {get;set;} = .5;
+        public double Y {get;set;} = .5;
+        public double Size {get;set;} = .24;
+        public double Opacity {get;set;} = 1;
+        public double Start {get;set;}
+        public double End {get;set;} = 2;
+        public Sticker Copy() { return (Sticker)MemberwiseClone(); }
+        public void Validate() {
+            Check.That(StickerArt.Names.Contains(Kind), "Choose a built-in sticker.");
+            Check.That(Check.Range(X,0,1) && Check.Range(Y,0,1) && Check.Range(Size,.05,.8) && Check.Range(Opacity,.05,1), "Invalid sticker placement or opacity.");
+            Check.That(Start >= 0 && End > Start && End <= 345600.01, "Choose a valid sticker time range.");
+        }
+    }
     internal sealed class ClipStyle {
+        public static readonly string[] Transitions = {"Cut","Dissolve","Wipe left","Wipe right","Slide left","Dip black","Flash white"};
+        public string Transition {get;set;} = "Cut";
+        public double TransitionSeconds {get;set;} = .5;
+        public List<Sticker> Stickers {get;set;} = new List<Sticker>();
         public string Title {get;set;} = "";
         public string TitlePosition {get;set;} = "Bottom";
         public string Filter {get;set;} = "None";
@@ -53,8 +74,15 @@ namespace DesignThrone {
         public double FadeOut {get;set;}
         public double AudioIn {get;set;}
         public double AudioOut {get;set;}
-        public ClipStyle Copy() { return (ClipStyle)MemberwiseClone(); }
+        public ClipStyle Copy() {
+            var result = (ClipStyle)MemberwiseClone();
+            result.Stickers = Stickers.Select(s => s.Copy()).ToList();
+            return result;
+        }
         public void Validate() {
+            Check.That(Transitions.Contains(Transition) && Check.Range(TransitionSeconds,.1,2), "Invalid transition or duration.");
+            Check.That(Stickers != null && Stickers.Count <= 8 && Stickers.All(s=>s!=null), "Use up to eight stickers per clip.");
+            foreach(var sticker in Stickers) sticker.Validate();
             Check.That(Title!=null && Title.Length<=1000 && !Title.Contains("\0"), "Use up to 1,000 characters for a title.");
             Check.That(new[]{"Top","Center","Bottom"}.Contains(TitlePosition) && new[]{"None","Mono","Sepia","Vivid","Warm","Cool","Negative"}.Contains(Filter), "Invalid title position or filter.");
             Check.That(new[]{0,90,180,270}.Contains(Rotation) && Check.Range(Zoom,1,3) && Check.Range(Brightness,-.5,.5) && Check.Range(Contrast,.5,1.5) && Check.Range(Saturation,0,2) && Check.Range(Volume,0,2), "Invalid picture or volume setting.");
